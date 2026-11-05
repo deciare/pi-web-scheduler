@@ -1,0 +1,213 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { createScheduler } from "../src/scheduler.js";
+
+const definition = (overrides = {}) => `---
+name: Daily Journal
+schedule: "15 7 * * *"
+timezone: America/New_York
+workspace: /data/home/airi
+${overrides.extra ?? ""}---
+
+${overrides.prompt ?? "Write the journal."}
+`;
+
+async function fixture({ clock, definitionText = definition(), resolveWorkspace } = {}) {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(join(directory, "journal.md"), definitionText, "utf8");
+  const calls = [];
+  const logs = [];
+  const time = clock ?? { value: new Date("2026-11-05T12:15:00Z") }; // 07:15 America/New_York
+  const scheduler = createScheduler({
+    directory,
+    statePath: join(directory, ".state", "state.json"),
+    ledgerPath: join(directory, ".state", "ledger.md"),
+    requestsDirectory: join(directory, ".state", "requests"),
+    now: () => time.value,
+    log: (level, message) => logs.push(`${level}: ${message}`),
+    resolveWorkspace: resolveWorkspace ?? (async () => ({ projectId: "project", workspaceId: "workspace" })),
+    dispatch: async (input) => {
+      calls.push(input);
+      return { sessionId: `session-${String(calls.length)}`, completion: Promise.resolve({ status: "completed" }) };
+    },
+  });
+  return {
+    scheduler,
+    calls,
+    logs,
+    time,
+    directory,
+    async ledger() {
+      return readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
+    },
+    async state() {
+      return JSON.parse(await readFile(join(directory, ".state", "state.json"), "utf8")).tasks;
+    },
+    async cleanup() {
+      await rm(root, { recursive: true, force: true });
+    },
+  };
+}
+
+test("dispatches once at the matching local minute", async () => {
+  const context = await fixture();
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.equal(context.calls[0].projectId, "project");
+    assert.equal(context.calls[0].workspaceId, "workspace");
+    assert.match(context.calls[0].prompt, /Task: journal \("Daily Journal"\)/u);
+    assert.match(context.calls[0].prompt, /Write the journal\./u);
+    assert.equal((await context.state()).journal.lastOccurrence, "2026-11-05T07:15");
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("does not dispatch twice in the same minute", async () => {
+  const context = await fixture();
+  try {
+    await context.scheduler.tick();
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("does not dispatch outside the scheduled minute", async () => {
+  const context = await fixture({ clock: { value: new Date("2026-11-05T12:16:00Z") } });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("passes model and thinking level through untouched", async () => {
+  const context = await fixture({ definitionText: definition({ extra: "model: openrouter/@preset/mimo-v2-6-pro\nthinkingLevel: high\n" }) });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls[0].model, "openrouter/@preset/mimo-v2-6-pro");
+    assert.equal(context.calls[0].thinkingLevel, "high");
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("a manual request dispatches without consuming the schedule", async () => {
+  const context = await fixture({ clock: { value: new Date("2026-11-05T18:00:00Z") } });
+  try {
+    await mkdir(join(context.directory, ".state", "requests"), { recursive: true });
+    await writeFile(join(context.directory, ".state", "requests", "one.json"), JSON.stringify({ slug: "journal" }), "utf8");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.match(context.calls[0].prompt, /trigger: manual/u);
+    const state = await context.state();
+    assert.equal(state.journal?.lastOccurrence, undefined);
+    await assert.rejects(readFile(join(context.directory, ".state", "requests", "one.json"), "utf8"));
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("an unknown manual request is reported and removed", async () => {
+  const context = await fixture({ clock: { value: new Date("2026-11-05T18:00:00Z") } });
+  try {
+    await mkdir(join(context.directory, ".state", "requests"), { recursive: true });
+    await writeFile(join(context.directory, ".state", "requests", "bad.json"), JSON.stringify({ slug: "nope" }), "utf8");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0);
+    assert.ok(context.logs.some((line) => line.includes("unknown task")));
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("an overdue one-off runs once and never again", async () => {
+  const context = await fixture({
+    clock: { value: new Date("2026-11-05T18:00:00Z") },
+    definitionText: `---
+name: One shot
+at: 2026-11-05T09:00:00-05:00
+timezone: America/New_York
+workspace: /data/home/airi
+---
+Do it once.
+`,
+  });
+  try {
+    await context.scheduler.tick();
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.match(context.calls[0].prompt, /2026-11-05T14:00:00.000Z/u);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("a broken definition is reported once, not on every tick", async () => {
+  const context = await fixture({
+    clock: { value: new Date("2026-11-05T18:00:00Z") },
+    definitionText: "---\nname: Broken\n---\nnothing\n",
+  });
+  try {
+    await context.scheduler.tick();
+    await context.scheduler.tick();
+    const ledger = await context.ledger();
+    assert.equal(ledger.split("\n").filter((line) => line.includes("| error |")).length, 1);
+    assert.equal(context.calls.length, 0);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("an unresolvable workspace fails the occurrence without throwing", async () => {
+  const context = await fixture({
+    resolveWorkspace: async () => {
+      throw new Error("no registered workspace at /data/home/airi");
+    },
+  });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0);
+    const ledger = await context.ledger();
+    assert.match(ledger, /\| failed .*no registered workspace/u);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("the completion outcome lands in the ledger", async () => {
+  const context = await fixture();
+  try {
+    await context.scheduler.tick();
+    await context.scheduler.drain();
+    const ledger = await context.ledger();
+    assert.match(ledger, /\| dispatched session=session-1/u);
+    assert.match(ledger, /\| completed session=session-1/u);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("a corrupt state file is reported and replaced, not fatal", async () => {
+  const context = await fixture();
+  try {
+    await mkdir(join(context.directory, ".state"), { recursive: true });
+    await writeFile(join(context.directory, ".state", "state.json"), "{not json", "utf8");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.ok(context.logs.some((line) => line.includes("state file is unreadable")));
+    const state = await context.state();
+    assert.equal(state.journal.lastOccurrence, "2026-11-05T07:15");
+  } finally {
+    await context.cleanup();
+  }
+});

@@ -1,0 +1,98 @@
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import plugin from "../server-plugin.js";
+
+test("activation wires definitions, the catalog and the pi-sessions capability", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  const at = new Date(Date.now() - 1000).toISOString();
+  await writeFile(
+    join(directory, "smoke.md"),
+    `---\nname: Smoke\nat: ${at}\ntimezone: UTC\nworkspace: ${root}\n---\nSay hello.\n`,
+    "utf8",
+  );
+
+  const dispatches = [];
+  const abort = new AbortController();
+  const context = {
+    settings: { directory },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    lifetimeSignal: abort.signal,
+  };
+  const capabilities = {
+    resolve(capability) {
+      if (capability.id === "catalog") {
+        return {
+          version: 1,
+          projects: { list: async () => [{ id: "project-1" }] },
+          workspaces: { list: async (projectId) => [{ id: `workspace-${projectId}`, path: root }] },
+        };
+      }
+      if (capability.id === "pi-sessions") {
+        return {
+          version: 1,
+          run: async (input) => {
+            dispatches.push(input);
+            return { sessionId: "session-1", completion: Promise.resolve({ status: "completed" }) };
+          },
+        };
+      }
+      throw new Error(`unexpected capability ${capability.id}`);
+    },
+  };
+
+  const activation = plugin.activate(context);
+  try {
+    await activation.start({ capabilities });
+    // The first tick is fire-and-forget; wait for the dispatch it produces.
+    for (let attempt = 0; attempt < 50 && dispatches.length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.equal(dispatches.length, 1);
+    assert.equal(dispatches[0].projectId, "project-1");
+    assert.equal(dispatches[0].workspaceId, "workspace-project-1");
+    assert.match(dispatches[0].prompt, /Say hello\./u);
+    const ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8");
+    assert.match(ledger, /smoke \| scheduled/u);
+  } finally {
+    await activation.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("activation refuses an unknown workspace path without throwing", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "elsewhere.md"),
+    `---\nname: Elsewhere\nat: ${new Date(Date.now() - 1000).toISOString()}\ntimezone: UTC\nworkspace: /nonexistent/place\n---\nSay hello.\n`,
+    "utf8",
+  );
+  const abort = new AbortController();
+  const context = { settings: { directory }, logger: { debug() {}, info() {}, warn() {}, error() {} }, lifetimeSignal: abort.signal };
+  const activation = plugin.activate(context);
+  try {
+    await activation.start({
+      capabilities: {
+        resolve: (capability) =>
+          capability.id === "catalog"
+            ? { version: 1, projects: { list: async () => [] }, workspaces: { list: async () => [] } }
+            : { version: 1, run: async () => ({ sessionId: "x", completion: Promise.resolve({ status: "completed" }) }) },
+      },
+    });
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
+      if (ledger.includes("no registered workspace")) return;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.fail("the ledger never recorded the unresolvable workspace");
+  } finally {
+    await activation.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});
