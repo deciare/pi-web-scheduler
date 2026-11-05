@@ -20,7 +20,7 @@
       {
         "id": "airi-scheduler",
         "defaultEnabled": false,
-        "serverModule": "./server-plugin.js",
+        "serverModule": "server-plugin.js",
         "machineSpecific": true
       }
     ]
