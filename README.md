@@ -40,6 +40,7 @@ workspace: /data/home/airi      # must be a registered PI WEB workspace
 model: openrouter/@preset/mimo-v2-6-pro   # optional
 thinkingLevel: high                       # optional
 enabled: true                             # optional, default true
+archive: true                             # optional, default true
 ---
 
 The prompt, verbatim. The dispatched session receives this body unchanged,
@@ -55,7 +56,9 @@ Rules:
   07:15 across DST;
 * a broken file is reported in the ledger and skipped; the other tasks keep running;
 * unrecognised front-matter keys are an error, not a comment — typos must not silently
-  disable a schedule.
+  disable a schedule;
+* `archive: false` removes the closing archival instruction (see below). Use it for a
+  task whose conversation you mean to read, not for one whose artifact is the point.
 
 ## Dispatch
 
@@ -67,6 +70,29 @@ runs inside the session daemon.
 Nothing is retried. A failed launch is recorded as `failed` and that occurrence is
 consumed. Missed occurrences while the daemon is down are skipped; an overdue `at` task
 runs once on the next start.
+
+## Session hygiene
+
+Every dispatch creates a normal conversation, so a four-hourly heartbeat is six
+conversations a day and a badly chosen schedule can make automation sessions the
+majority of the session list. Archiving is the answer, and it is a **pi-web** concept,
+not a pi one: an archived session keeps its transcript but leaves the active list and
+the default search scope.
+
+Archival is a judgement about what the run produced, and the agent is the only party
+holding it. The host does publish a `session-lifecycle` capability that can archive a
+session from outside, but a scheduler that archived everything it dispatched would throw
+away exactly the runs that needed a person, and a scheduler that decided from the
+transcript would be reading minds. So the instruction is in the prompt: every dispatched
+message ends with one closing block, appended here rather than repeated in each
+definition. The artifact — the journal entry, the memory node, the log line — is what
+survives; the conversation that produced it is scaffolding.
+
+What that buys: the session list and its search show what people talked about, plus
+exactly the automation runs that decided a person should look. A routine beat that
+found nothing is not in the list at all. If archival ever silently stops happening,
+the ledger still says `completed` and the session is visibly there — the failure mode
+is clutter, not silence.
 
 ## Install and enable
 

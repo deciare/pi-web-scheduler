@@ -56,7 +56,13 @@ test("activation wires definitions, the catalog and the pi-sessions capability",
     assert.equal(dispatches[0].projectId, "project-1");
     assert.equal(dispatches[0].workspaceId, "workspace-project-1");
     assert.match(dispatches[0].prompt, /Say hello\./u);
-    const ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8");
+    // The ledger line is written after dispatch() resolves, so poll for it
+    // rather than racing the write.
+    let ledger = "";
+    for (let attempt = 0; attempt < 50 && !/smoke \| scheduled/u.test(ledger); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
+    }
     assert.match(ledger, /smoke \| scheduled/u);
   } finally {
     await activation.dispose();

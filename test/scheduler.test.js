@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { createScheduler } from "../src/scheduler.js";
+import { createScheduler, dispatchPrompt } from "../src/scheduler.js";
 
 const definition = (overrides = {}) => `---
 name: Daily Journal
@@ -210,4 +210,15 @@ test("a corrupt state file is reported and replaced, not fatal", async () => {
   } finally {
     await context.cleanup();
   }
+});
+
+test("the dispatch prompt asks for archival unless the definition opts out", () => {
+  const base = { slug: "journal", name: "Daily Journal", file: "/tmp/journal.md", workspace: "/data/home/airi", prompt: "Write the journal." };
+  const withArchive = dispatchPrompt({ ...base, archive: true }, { occurrence: "x", trigger: "scheduled" });
+  assert.match(withArchive, /call `archive_self` alone and last/u);
+  assert.ok(withArchive.startsWith("This conversation was dispatched"));
+  assert.ok(withArchive.includes("Task instructions:\nWrite the journal."));
+
+  const withoutArchive = dispatchPrompt({ ...base, archive: false }, { occurrence: "x", trigger: "scheduled" });
+  assert.doesNotMatch(withoutArchive, /archive_self/u);
 });

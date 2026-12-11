@@ -14,9 +14,21 @@ import { readState, writeState } from "./state.js";
 
 const MAX_INITIAL_PROMPT_BYTES = 64 * 1024;
 
+/**
+ * The closing block appended to every dispatched prompt unless the definition
+ * sets `archive: false`. Archival is a pi-web session tool, not a scheduler
+ * rule, so it has to be asked for in words; the definition asks once, here,
+ * instead of every task repeating it.
+ */
+export const ARCHIVE_FOOTER = [
+  "## When the run is over",
+  "",
+  "If nothing needs a person's attention — the artifact is written, committed, and nothing is blocked — call `archive_self` alone and last, so this session leaves the active session list. If something does need attention, do not archive: start your final message with one line naming it, and leave the session open.",
+].join("\n");
+
 /** The message a dispatched session opens with. Attribution first, instructions second. */
 export function dispatchPrompt(definition, { occurrence, trigger }) {
-  return [
+  const lines = [
     "This conversation was dispatched by the Airi file scheduler.",
     `Task: ${definition.slug} ("${definition.name}"); occurrence: ${occurrence}; trigger: ${trigger}.`,
     `Definition: ${definition.file}`,
@@ -24,7 +36,11 @@ export function dispatchPrompt(definition, { occurrence, trigger }) {
     "",
     "Task instructions:",
     definition.prompt,
-  ].join("\n");
+  ];
+  if (definition.archive !== false) {
+    lines.push("", ARCHIVE_FOOTER);
+  }
+  return lines.join("\n");
 }
 
 export function createScheduler(options) {

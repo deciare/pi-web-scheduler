@@ -13,6 +13,7 @@
  *   model: openrouter/@preset/mimo-v2-6-pro   # optional
  *   thinkingLevel: high                       # optional
  *   enabled: true                             # optional, default true
+ *   archive: false                            # optional, default true
  *   ---
  *
  *   The prompt, verbatim.
@@ -33,6 +34,7 @@ const KNOWN_KEYS = new Set([
   "model",
   "thinkingLevel",
   "enabled",
+  "archive",
 ]);
 
 /** Parse `key: value` front matter. Values are plain or single/double quoted; no nesting. */
@@ -70,11 +72,11 @@ function optional(value, file, key) {
   return value;
 }
 
-function parseBoolean(value, file) {
+function parseBoolean(value, file, key) {
   if (value === undefined || value === "") return true;
   if (value === "true") return true;
   if (value === "false") return false;
-  throw new Error(`${file}: enabled must be true or false`);
+  throw new Error(`${file}: ${key} must be true or false`);
 }
 
 /** Turn one file's text into a validated definition. Throws with the file name in the message. */
@@ -118,7 +120,11 @@ export function parseDefinition(text, file) {
     schedule,
     model,
     thinkingLevel,
-    enabled: parseBoolean(fields.enabled, file),
+    enabled: parseBoolean(fields.enabled, file, "enabled"),
+    // Whether the dispatched session may archive itself when the run needs no
+    // attention. On by default: a routine run is scaffolding, and its artifact
+    // is the point. Off for tasks whose conversation is meant to be read.
+    archive: parseBoolean(fields.archive, file, "archive"),
     prompt: body,
     file,
   });

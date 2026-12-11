@@ -107,3 +107,11 @@ test("a missing directory is empty, not an error", async () => {
   assert.deepEqual(definitions, []);
   assert.deepEqual(errors, []);
 });
+
+test("archive defaults to true and can be turned off in front matter", () => {
+  assert.equal(parseDefinition(valid, "/tmp/journal.md").archive, true);
+  const optedOut = valid.replace("---\n\nWrite", "archive: false\n---\n\nWrite");
+  assert.equal(parseDefinition(optedOut, "/tmp/journal.md").archive, false);
+  const bad = valid.replace("---\n\nWrite", "archive: maybe\n---\n\nWrite");
+  assert.throws(() => parseDefinition(bad, "/tmp/journal.md"), /archive must be true or false/u);
+});
