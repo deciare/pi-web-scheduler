@@ -88,6 +88,7 @@ export function createScheduler(options) {
     resolveWorkspace,
     dispatch,
     isBusy = async () => false,
+    placeIntoFolder,
     hostIdentity = process.env.HOST_IDENTITY,
   } = options;
 
@@ -253,6 +254,13 @@ export function createScheduler(options) {
         thinkingLevel: definition.thinkingLevel,
       });
       await record(definition, occurrence, trigger, "dispatched", { sessionId: run.sessionId });
+      if (definition.folder !== undefined && placeIntoFolder !== undefined) {
+        // Navigation metadata for a conversation that already exists: never a
+        // reason for the run to be called failed.
+        await Promise.resolve()
+          .then(() => placeIntoFolder(run.sessionId, definition.folder))
+          .catch(() => false);
+      }
       const completion = Promise.resolve(run.completion)
         .then((result) => {
           const status = result?.status === "completed" ? "completed" : result?.status === "cancelled" ? "cancelled" : "failed";

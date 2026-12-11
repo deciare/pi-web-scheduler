@@ -1,53 +1,49 @@
 # TODO
 
-## File automation sessions into a folder-tree folder
+## A visual dashboard for automations
 
-**Asked by Aria, 2026-12-11.** Wanted, deferred rather than rejected.
+**Asked by Aria, 2026-12-11.** Wanted, deferred.
 
-`~/airi/automations` is the folder for *definitions*. This is the other thing: the
-conversation each run creates should be filed into a named folder in pi-web's navigation
-tree, preferably chosen per task in the definition's front matter.
+A panel listing every configured automation with its schedule and timezone, the time and
+status of its last run, the time of its next run, and buttons to run it now, enable or
+disable it, edit it, or delete it. Today the interface is `scripts/next.js`, the ledger,
+and `~/airi/scripts/run-now`.
 
-### Why it is not built yet
+Constraints that shape it, in order:
+
+- **The definition files stay the source of truth.** Every button is a file edit or a
+  request file drop; nothing the panel stores may become authoritative. That is the whole
+  reason this scheduler exists instead of the SQLite one.
+- **Do not hand-roll the UI.** The host has a browser-plugin half (`piWeb.plugins[]` can
+  carry both a `browserModule` and a `serverModule`, which is how Search and Files add a
+  tab) and a paired-request `peer` channel between them. A dashboard should be that, not
+  a bespoke HTTP server.
+- **Next run** comes from the same matcher as `scripts/next.js`; a second implementation
+  would drift.
+- A run button is just `requests/<slug>.json`, which the scheduler already consumes, so
+  the browser half needs no new daemon route.
+
+Cost to weigh: the package stops being server-only, and a browser entry is a second
+thing to install and reload. Worth it if there is more than one automation; at four it
+is a convenience.
+
+## Done
+
+### File automation sessions into a folder-tree folder
+
+Shipped 2026-12-11: `folder: Beats` in front matter, filed at dispatch, created at top
+level if missing, silent on a pi-web without patches `0009`/`0010`. Aria's call on the
+ordering question below: archiving losing the placement is fine — she wants the runs
+that stay unarchived to land somewhere consistent, which is exactly what filing at
+dispatch gives.
+
+The original reasoning, kept because it explains the shape:
 
 Filing is house-specific. pi-web's navigation tree is house patches `0009` (daemon) and
-`0010` (browser): `session-folders.json`, read and written through
+`0010` (browser): `session-folders.json`, written through
 `PUT /navigation/placements/:sessionId` and the folder routes on the session daemon. No
 host capability exposes it — `catalog` is read-only, `session-lifecycle` has pin, archive
-and restore but no placement. So this package would have to speak to the daemon's own
-HTTP surface, which only exists on a patched pi-web.
+and restore but no placement.
 
-Aria's condition for building it: **fail silently on an unpatched pi-web.** A missing
-route must never fail a dispatch, must not write an error to the ledger, and should log
-at most one debug line. Feature detection, not a version check: try once, remember the
-answer for the process lifetime, and stay quiet if the answer is no.
-
-### Shape it should take
-
-- `folder: Beats` in a definition's front matter, optionally a path (`Beats/Nightly`).
-  Absent means no filing, which is the current behaviour.
-- After `dispatch()` returns a session id, place it. Best-effort, after the ledger line,
-  so a filing failure cannot consume an occurrence.
-- Create a missing folder **only if the definition asks** — a scheduler that invents
-  folders in someone's navigation tree is a scheduler that will one day collide with a
-  rename. A `folder:` value that does not exist and is not creatable should be a
-  definition error reported in the ledger, like any other.
-- Keep it in its own module with no imports from the rest of the scheduler, so an
-  unpatched pi-web runs the same code path minus the call.
-
-### The interaction that needs deciding first
-
-Archival prunes placements: patch `0009` prunes folder placement when a session is
-archived. So for a routine run that calls `archive_self`, filing is undone a few seconds
-later — which is either the point or a bug depending on what the folder is for:
-
-- **"Every automation run, visible while it runs"** — filing must happen at dispatch,
-  and archival will remove it. Fine, but the folder will look empty most of the time.
-- **"Only the runs that need me, filed where I will look"** — filing must happen after
-  the run decides *not* to archive, which means either the agent files itself (it has no
-  routing tool today) or the scheduler files at completion after checking
-  `catalog.sessions.get(...).archived`. That check is a real host capability, and this
-  is probably the better design.
-
-Decide that before writing code. The second version makes the folder a queue of things
-awaiting a person, which is more useful than a log of things that already finished.
+Archival prunes placements, so filing at dispatch and filing at completion produce two
+different features; see Aria's decision above.

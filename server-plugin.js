@@ -11,6 +11,7 @@
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createScheduler } from "./src/scheduler.js";
+import { createNavigation } from "./src/navigation.js";
 
 const TICK_MS = 15_000;
 
@@ -105,6 +106,11 @@ const plugin = {
         if (started) return;
         const catalog = capabilities.resolve(CATALOG);
         const sessions = capabilities.resolve(PI_SESSIONS);
+        // Folder filing talks to the daemon's own navigation route, which exists
+        // only on a pi-web carrying the house folder patches. No URL, no feature;
+        // a 404 leaves it quietly off.
+        const daemonUrl = typeof process.env["PI_WEB_SESSIOND_URL"] === "string" ? process.env["PI_WEB_SESSIOND_URL"] : "";
+        const navigation = daemonUrl === "" ? undefined : createNavigation({ baseUrl: daemonUrl, log });
         scheduler = createScheduler({
           directory,
           statePath: join(stateDirectory, "state.json"),
@@ -114,6 +120,7 @@ const plugin = {
           resolveWorkspace: workspaceResolver(catalog),
           dispatch: (input) => sessions.run(input),
           isBusy: () => anySessionBusy(catalog),
+          placeIntoFolder: navigation === undefined ? undefined : (sessionId, folder) => navigation.place(sessionId, folder),
         });
         timer = setInterval(() => {
           void scheduler.tick();

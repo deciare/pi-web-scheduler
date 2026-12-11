@@ -15,6 +15,7 @@
  *   enabled: true                             # optional, default true
  *   archive: false                            # optional, default true
  *   host: val                                 # optional: only on these hosts
+ *   folder: Beats                             # optional: file the session here
  *   ---
  *
  *   The prompt, verbatim.
@@ -37,6 +38,7 @@ const KNOWN_KEYS = new Set([
   "enabled",
   "archive",
   "host",
+  "folder",
 ]);
 
 /** Parse `key: value` front matter. Values are plain or single/double quoted; no nesting. */
@@ -72,6 +74,14 @@ function optional(value, file, key) {
   if (value === undefined || value === "") return undefined;
   if (typeof value !== "string") throw new Error(`${file}: ${key} must be a string`);
   return value;
+}
+
+function folderName(value, file) {
+  if (value === undefined) return undefined;
+  const name = value.trim();
+  if (name === "") throw new Error(`${file}: folder must not be empty`);
+  if (name.length > 200) throw new Error(`${file}: folder must be at most 200 characters`);
+  return name;
 }
 
 function parseBoolean(value, file, key) {
@@ -130,6 +140,10 @@ export function parseDefinition(text, file) {
     // Comma-separated host identities this task may run on, matched against
     // HOST_IDENTITY. Absent means anywhere.
     hosts: optional(fields.host, file, "host")?.split(",").map((name) => name.trim()).filter((name) => name !== ""),
+    // A folder-tree name to file the dispatched conversation into. Absent means
+    // the session lands wherever pi-web puts it; a pi-web without the folder
+    // patches ignores this rather than failing the run.
+    folder: folderName(optional(fields.folder, file, "folder"), file),
     prompt: body,
     file,
   });
