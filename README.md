@@ -126,15 +126,17 @@ holidays; everything else is half price. Avoid 01–04 and 06–10 by an hour �
 ## Install and enable
 
 **In this deployment the loaded copy is not this directory.** `settings.json` points at
-`/data/pi-web/packages/pi-scheduler`, a plain copy on the pi-web data volume, so an edit
-here changes nothing until it is copied across and the daemon restarts:
+`/data/pi-web/packages/airi-scheduler`, a copy on the pi-web data volume, so an edit here
+changes nothing until it is installed across and the daemon restarts:
 
 ```sh
-rsync -a --delete --exclude .git /data/home/src/pi-scheduler/ /data/pi-web/packages/pi-scheduler/
+node scripts/install.js          # $PI_WEB_DATA_DIR/packages, otherwise pass the directory
 ```
 
 That is deliberate, and it is the house pattern: the live instance loads a known-good
 copy, never the tree being edited. Edits here are drafts until the copy is refreshed.
+The installer stages the copy and swaps it in, refuses a destination it cannot identify,
+and leaves the previous install in place if the copy fails.
 
 1. Add the package path to Pi's package list. In `/data/pi-agent/settings.json`:
 
