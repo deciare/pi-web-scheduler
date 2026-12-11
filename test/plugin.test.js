@@ -103,3 +103,38 @@ test("activation refuses an unknown workspace path without throwing", async () =
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("the panel's peer reads and edits the same files the tick reads", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  const at = new Date(Date.now() + 60_000).toISOString();
+  await writeFile(
+    join(directory, "panel.md"),
+    `---\nname: Panel\nat: ${at}\ntimezone: UTC\nworkspace: ${root}\n---\nSay hello.\n`,
+    "utf8",
+  );
+  const abort = new AbortController();
+  const context = { settings: { directory }, logger: { debug() {}, info() {}, warn() {}, error() {} }, lifetimeSignal: abort.signal };
+  const activation = plugin.activate(context);
+  try {
+    const listed = await activation.peer.request({ operation: "automations.list", input: {} });
+    assert.equal(listed.ok, true);
+    assert.equal(listed.data.automations.length, 1);
+    assert.equal(listed.data.automations[0].next.status, "scheduled");
+
+    // Dispatched as a real run: the next tick consumes the request the panel dropped.
+    const queued = await activation.peer.request({ operation: "automations.run", input: { slug: "panel" } });
+    assert.equal(queued.ok, true);
+
+    const disabled = await activation.peer.request({
+      operation: "automations.enabled",
+      input: { slug: "panel", enabled: false },
+    });
+    assert.equal(disabled.ok, true);
+    assert.match(await readFile(join(directory, "panel.md"), "utf8"), /enabled: false/u);
+  } finally {
+    await activation.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

@@ -12,6 +12,8 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createScheduler } from "./src/scheduler.js";
 import { createNavigation } from "./src/navigation.js";
+import { createAutomationsApi } from "./src/automations.js";
+import { createPeer } from "./src/peer.js";
 
 const TICK_MS = 15_000;
 
@@ -101,7 +103,17 @@ const plugin = {
     };
     context.lifetimeSignal.addEventListener("abort", quiesce, { once: true });
 
+    // The panel's reads and edits go through the same files the tick reads, so
+    // a change is live on the next tick and nothing has to be reloaded.
+    const automations = createAutomationsApi({
+      directory,
+      requestsDirectory: join(stateDirectory, "requests"),
+      ledgerPath: join(stateDirectory, "ledger.md"),
+      hostIdentity: process.env.HOST_IDENTITY,
+    });
+
     return {
+      peer: createPeer(automations),
       start({ capabilities }) {
         if (started) return;
         const catalog = capabilities.resolve(CATALOG);
