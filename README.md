@@ -1,4 +1,7 @@
-# airi-pi-scheduler
+# pi-web-scheduler
+
+**A PI WEB server plugin, not a Pi extension.** It runs inside the session daemon and
+dispatches ordinary sessions; it adds no `pi` tools, and Pi never loads it.
 
 Scheduled agent tasks for PI WEB where **the files are the source of truth** and the
 machine state is disposable.
@@ -141,7 +144,7 @@ and leaves the previous install in place if the copy fails.
 1. Add the package path to Pi's package list. In `/data/pi-agent/settings.json`:
 
    ```json
-   "packages": [ … , "../pi-web/packages/pi-scheduler" ]
+   "packages": [ … , "../pi-web/packages/airi-scheduler" ]
    ```
 
 2. Enable the plugin. In `/data/config/pi-web/config.json`:

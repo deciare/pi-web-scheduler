@@ -1,5 +1,5 @@
 {
-  "name": "airi-pi-scheduler",
+  "name": "pi-web-scheduler",
   "version": "0.3.0",
   "private": true,
   "type": "module",
