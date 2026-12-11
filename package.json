@@ -1,6 +1,6 @@
 {
   "name": "pi-web-scheduler",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "private": true,
   "type": "module",
   "description": "File-native scheduled agent tasks for PI WEB: definitions are Markdown files, state and ledger are plain text, dispatch uses the public pi-sessions capability.",

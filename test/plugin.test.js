@@ -30,6 +30,7 @@ test("activation wires definitions, the catalog and the pi-sessions capability",
           version: 1,
           projects: { list: async () => [{ id: "project-1" }] },
           workspaces: { list: async (projectId) => [{ id: `workspace-${projectId}`, path: root }] },
+          sessions: { list: async () => [] },
         };
       }
       if (capability.id === "pi-sessions") {

@@ -27,6 +27,9 @@ const CATALOG = Object.freeze({
     if (typeof value.projects?.list !== "function" || typeof value.workspaces?.list !== "function") {
       throw new Error("catalog capability is missing projects or workspaces");
     }
+    if (typeof value.sessions?.list !== "function") {
+      throw new Error("catalog capability is missing sessions");
+    }
     return value;
   },
 });
@@ -43,6 +46,17 @@ const PI_SESSIONS = Object.freeze({
     return value;
   },
 });
+
+/** Is any session, anywhere, in the middle of a turn? */
+async function anySessionBusy(catalog) {
+  for (const project of await catalog.projects.list()) {
+    for (const workspace of await catalog.workspaces.list(project.id)) {
+      const sessions = await catalog.sessions.list({ projectId: project.id, workspaceId: workspace.id });
+      if (sessions.some((session) => session.runtime === "busy")) return true;
+    }
+  }
+  return false;
+}
 
 /** Resolve an absolute workspace path to the opaque project/workspace ids dispatch needs. */
 function workspaceResolver(catalog) {
@@ -99,6 +113,7 @@ const plugin = {
           log,
           resolveWorkspace: workspaceResolver(catalog),
           dispatch: (input) => sessions.run(input),
+          isBusy: () => anySessionBusy(catalog),
         });
         timer = setInterval(() => {
           void scheduler.tick();

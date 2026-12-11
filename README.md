@@ -86,6 +86,14 @@ waiting run goes ahead anyway and the bypass is logged, because a scheduler that
 runs again on account of one wedged session is worse than two runs overlapping. The lane
 serialises automation runs only — a session a person started is invisible to it.
 
+**Scheduled runs wait for a quiet machine.** Before claiming an occurrence the
+scheduler asks the host catalog whether any session anywhere is `busy` — streaming,
+compacting, running a tool, or holding queued messages. The occurrence is left
+unclaimed and retried on the next tick, so an automation starts at the first moment
+nothing else is writing. A manual request is a person asking now and does not wait. If
+the machine has been busy for 30 minutes the run goes ahead anyway and says so in the
+log. The check costs one session-list scan per tick while a run is due.
+
 **A missed scheduled occurrence is caught up once.** When a tick finds that the gap
 since the previous tick hid an occurrence, it dispatches that occurrence — under its
 original key, with `trigger: catch-up` in the ledger — and then continues. A machine

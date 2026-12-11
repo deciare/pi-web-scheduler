@@ -55,6 +55,13 @@ export const MAX_CATCHUP_MS = 26 * 60 * 60 * 1000;
 export const LANE_STALE_MS = 30 * 60 * 1000;
 
 /**
+ * How long a due run may wait for the machine to be quiet before it goes ahead
+ * anyway. A run that is genuinely working for an hour is not a reason to stop
+ * running automations for an hour.
+ */
+export const BUSY_WAIT_MS = 30 * 60 * 1000;
+
+/**
  * The latest occurrence at or before `instant`, looking back at most `boundMs`.
  * Used for catch-up: a run missed while the machine slept is dispatched once,
  * under the occurrence it belonged to, not once per skipped occurrence.
@@ -80,6 +87,7 @@ export function createScheduler(options) {
     log = () => {},
     resolveWorkspace,
     dispatch,
+    isBusy = async () => false,
     hostIdentity = process.env.HOST_IDENTITY,
   } = options;
 
@@ -95,6 +103,30 @@ export function createScheduler(options) {
   // files or the same memory tree must not overlap. A dispatch takes the lane
   // and holds it until its session's completion settles.
   let laneHeldBy;
+  // When a due run first found the machine busy, so the wait can be bounded.
+  const waitingSince = new Map();
+  let busyThisTick;
+  let warnedBusyFailure = false;
+
+  /**
+   * Is any session anywhere in the middle of a turn? `runtime: "busy"` covers
+   * streaming, compaction, a running tool and queued messages — everything that
+   * could write while an automation writes too.
+   */
+  async function machineBusy() {
+    if (busyThisTick === undefined) {
+      busyThisTick = await Promise.resolve()
+        .then(() => isBusy())
+        .catch((error) => {
+          if (!warnedBusyFailure) {
+            warnedBusyFailure = true;
+            log("warn", `could not read session activity (${error instanceof Error ? error.message : String(error)}); assuming quiet`);
+          }
+          return false;
+        });
+    }
+    return busyThisTick;
+  }
 
   /** A definition with `host:` runs only where HOST_IDENTITY is one of its names. */
   // A restart is not a gap: the process can bounce in seconds and miss nothing.
@@ -327,10 +359,12 @@ export function createScheduler(options) {
       }
       if (launched.length > 0) await writeState(statePath, state);
 
-      const instant = new Date(now());
+      busyThisTick = undefined;
       for (const definition of definitions) {
         if (!definition.enabled) continue;
         if (!hostAllows(definition)) continue;
+        // Fresh per definition: a previous launch may have blocked for minutes.
+        const instant = new Date(now());
         const previous = state.tasks[definition.slug] ?? {};
         let dueKey;
         let trigger = "scheduled";
@@ -358,6 +392,16 @@ export function createScheduler(options) {
           if (previous.lastOccurrence === definition.schedule.at) continue;
           dueKey = definition.schedule.at;
         }
+        // A scheduled run waits for the machine to be quiet; a manual dispatch is
+        // a person asking now, and does not. The occurrence is left unclaimed
+        // while waiting, so it simply runs at the first tick that is free.
+        if (trigger !== "manual" && (await machineBusy())) {
+          const since = waitingSince.get(definition.slug) ?? instant.getTime();
+          waitingSince.set(definition.slug, since);
+          if (instant.getTime() - since < BUSY_WAIT_MS) continue;
+          log("warn", `${definition.slug} has waited ${Math.round((instant.getTime() - since) / 60_000)}m for a quiet machine; dispatching anyway`);
+        }
+        waitingSince.delete(definition.slug);
         // Claim the occurrence before awaiting, so a slow dispatch cannot double-fire.
         state.tasks[definition.slug] = { ...previous, lastOccurrence: dueKey, lastTrigger: trigger };
         await writeState(statePath, state);

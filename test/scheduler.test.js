@@ -15,7 +15,7 @@ ${overrides.extra ?? ""}---
 ${overrides.prompt ?? "Write the journal."}
 `;
 
-async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity } = {}) {
+async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity, isBusy } = {}) {
   const root = await mkdtemp(join(tmpdir(), "scheduler-"));
   const directory = join(root, "automations");
   await mkdir(directory, { recursive: true });
@@ -32,6 +32,7 @@ async function fixture({ clock, definitionText = definition(), resolveWorkspace,
     log: (level, message) => logs.push(`${level}: ${message}`),
     resolveWorkspace: resolveWorkspace ?? (async () => ({ projectId: "project", workspaceId: "workspace" })),
     hostIdentity,
+    isBusy,
     dispatch: async (input) => {
       calls.push(input);
       return { sessionId: `session-${String(calls.length)}`, completion: Promise.resolve({ status: "completed" }) };
@@ -47,7 +48,8 @@ async function fixture({ clock, definitionText = definition(), resolveWorkspace,
       return readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
     },
     async state() {
-      return JSON.parse(await readFile(join(directory, ".state", "state.json"), "utf8")).tasks;
+      const text = await readFile(join(directory, ".state", "state.json"), "utf8").catch(() => "{\"tasks\":{}}");
+      return JSON.parse(text).tasks;
     },
     async cleanup() {
       await rm(root, { recursive: true, force: true });
@@ -342,5 +344,34 @@ test("one run at a time across tasks", async () => {
     assert.equal(calls.length, 2, "the second task runs once the first finishes");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("waits for the machine to be quiet, then runs", async () => {
+  const context = await fixture();
+  let busy = true;
+  context.scheduler = createScheduler({
+    directory: context.directory,
+    statePath: join(context.directory, ".state", "state.json"),
+    ledgerPath: join(context.directory, ".state", "ledger.md"),
+    requestsDirectory: join(context.directory, ".state", "requests"),
+    now: () => context.time.value,
+    resolveWorkspace: async () => ({ projectId: "project", workspaceId: "workspace" }),
+    isBusy: async () => busy,
+    dispatch: async (input) => {
+      context.calls.push(input);
+      return { sessionId: "session-1", completion: Promise.resolve({ status: "completed" }) };
+    },
+  });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0, "no dispatch while another session is working");
+    assert.equal((await context.state()).journal, undefined, "the occurrence is not claimed while waiting");
+    busy = false;
+    context.time.value = new Date("2026-11-05T12:15:20Z");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1, "the occurrence runs at the first quiet tick");
+  } finally {
+    await context.cleanup();
   }
 });
