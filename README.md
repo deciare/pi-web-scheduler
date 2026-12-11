@@ -73,8 +73,8 @@ runs once on the next start.
 
 ## Session hygiene
 
-Every dispatch creates a normal conversation, so a four-hourly heartbeat is six
-conversations a day and a badly chosen schedule can make automation sessions the
+Every dispatch creates a normal conversation, so a frequent heartbeat is several
+conversations a day, and a badly chosen schedule can make automation sessions the
 majority of the session list. Archiving is the answer, and it is a **pi-web** concept,
 not a pi one: an archived session keeps its transcript but leaves the active list and
 the default search scope.
@@ -94,12 +94,36 @@ found nothing is not in the list at all. If archival ever silently stops happeni
 the ledger still says `completed` and the session is visibly there — the failure mode
 is clutter, not silence.
 
+## Scheduling around provider peak hours
+
+A schedule expressed in a local timezone moves against UTC when daylight saving
+changes, and provider pricing windows are UTC. If two of a heartbeat's four hours are
+cheap in December, one of them is peak-priced in July. So when the model has a peak
+window, schedule in `timezone: UTC` and pick hours with an hour of margin on each side:
+the local hour drifts by one across DST, the price does not.
+
+For DeepSeek (checked 2026-12-11, `api-docs.deepseek.com/quick_start/pricing`): peak
+is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, excluding Chinese public
+holidays; everything else is half price. Avoid 01–04 and 06–10 by an hour — that is,
+00, 05, 11–23 — and let weekends fall wherever they fall.
+
 ## Install and enable
+
+**In this deployment the loaded copy is not this directory.** `settings.json` points at
+`/data/pi-web/packages/pi-scheduler`, a plain copy on the pi-web data volume, so an edit
+here changes nothing until it is copied across and the daemon restarts:
+
+```sh
+rsync -a --delete --exclude .git /data/home/src/pi-scheduler/ /data/pi-web/packages/pi-scheduler/
+```
+
+That is deliberate, and it is the house pattern: the live instance loads a known-good
+copy, never the tree being edited. Edits here are drafts until the copy is refreshed.
 
 1. Add the package path to Pi's package list. In `/data/pi-agent/settings.json`:
 
    ```json
-   "packages": [ … , "/data/home/src/pi-scheduler" ]
+   "packages": [ … , "../pi-web/packages/pi-scheduler" ]
    ```
 
 2. Enable the plugin. In `/data/config/pi-web/config.json`:
@@ -138,4 +162,9 @@ land?" without waiting for a tick.
 * No per-task tool allowlist — a dispatched session has the workspace's normal tools.
 * No notification channel. A dispatched session cannot message an existing conversation
   without a fixed session id; if that becomes necessary, the next step is a router task
-  or a waker, not a hidden default here.
+  or a waker, not a hidden default here. The host does expose a `pi-session-events`
+  capability that can connect to a hosted session's event bus and emit into it; it is
+  undocumented, and it is where a waker would start.
+* No folder assignment. Filed sessions would need the house folder-tree patches
+  (`0009`/`0010`) or pi-web internals, and a scheduler that required either would stop
+  being a plain pi package. The option is open; the coupling is not worth it yet.
