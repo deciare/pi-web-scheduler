@@ -14,6 +14,7 @@
  *   thinkingLevel: high                       # optional
  *   enabled: true                             # optional, default true
  *   archive: false                            # optional, default true
+ *   host: val                                 # optional: only on these hosts
  *   ---
  *
  *   The prompt, verbatim.
@@ -35,6 +36,7 @@ const KNOWN_KEYS = new Set([
   "thinkingLevel",
   "enabled",
   "archive",
+  "host",
 ]);
 
 /** Parse `key: value` front matter. Values are plain or single/double quoted; no nesting. */
@@ -125,6 +127,9 @@ export function parseDefinition(text, file) {
     // attention. On by default: a routine run is scaffolding, and its artifact
     // is the point. Off for tasks whose conversation is meant to be read.
     archive: parseBoolean(fields.archive, file, "archive"),
+    // Comma-separated host identities this task may run on, matched against
+    // HOST_IDENTITY. Absent means anywhere.
+    hosts: optional(fields.host, file, "host")?.split(",").map((name) => name.trim()).filter((name) => name !== ""),
     prompt: body,
     file,
   });

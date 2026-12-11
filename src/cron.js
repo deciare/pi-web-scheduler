@@ -88,18 +88,29 @@ export function parseCron(expression) {
 }
 
 /** Local wall-clock parts for an instant in an IANA timezone. Throws on an unknown zone. */
+const FORMATTERS = new Map();
+
+function formatterFor(timeZone) {
+  let formatter = FORMATTERS.get(timeZone);
+  if (formatter === undefined) {
+    formatter = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      weekday: "short",
+    });
+    FORMATTERS.set(timeZone, formatter);
+  }
+  return formatter;
+}
+
 export function zonedParts(instant, timeZone) {
   const date = instant instanceof Date ? instant : new Date(instant);
-  const formatter = new Intl.DateTimeFormat("en-US", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    weekday: "short",
-  });
+  const formatter = formatterFor(timeZone);
   const values = {};
   let weekday;
   for (const part of formatter.formatToParts(date)) {

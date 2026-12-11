@@ -115,3 +115,9 @@ test("archive defaults to true and can be turned off in front matter", () => {
   const bad = valid.replace("---\n\nWrite", "archive: maybe\n---\n\nWrite");
   assert.throws(() => parseDefinition(bad, "/tmp/journal.md"), /archive must be true or false/u);
 });
+
+test("host is a comma-separated allowlist and absent means anywhere", () => {
+  assert.equal(parseDefinition(valid, "/tmp/journal.md").hosts, undefined);
+  const two = valid.replace("---\n\nWrite", "host: val, weiss\n---\n\nWrite");
+  assert.deepEqual(parseDefinition(two, "/tmp/journal.md").hosts, ["val", "weiss"]);
+});

@@ -41,6 +41,7 @@ model: openrouter/@preset/mimo-v2-6-pro   # optional
 thinkingLevel: high                       # optional
 enabled: true                             # optional, default true
 archive: true                             # optional, default true
+host: val                                 # optional: only on these hosts
 ---
 
 The prompt, verbatim. The dispatched session receives this body unchanged,
@@ -58,7 +59,10 @@ Rules:
 * unrecognised front-matter keys are an error, not a comment — typos must not silently
   disable a schedule;
 * `archive: false` removes the closing archival instruction (see below). Use it for a
-  task whose conversation you mean to read, not for one whose artifact is the point.
+  task whose conversation you mean to read, not for one whose artifact is the point;
+* `host: val` (or `host: val, weiss`) limits a task to machines whose `HOST_IDENTITY`
+  matches. Absent means anywhere; an unset identity ignores the filter and logs a
+  warning once, because a scheduler that silently runs nowhere is the worse failure.
 
 ## Dispatch
 
@@ -68,8 +72,15 @@ artifact the task writes is the point. There is no browser dependency: the sched
 runs inside the session daemon.
 
 Nothing is retried. A failed launch is recorded as `failed` and that occurrence is
-consumed. Missed occurrences while the daemon is down are skipped; an overdue `at` task
-runs once on the next start.
+consumed. An overdue `at` task runs once on the next start.
+
+**A missed scheduled occurrence is caught up once.** When a tick finds that the gap
+since the previous tick hid an occurrence, it dispatches that occurrence — under its
+original key, with `trigger: catch-up` in the ledger — and then continues. A machine
+that slept through three beats gets one run, not three: catch-up is coalescing by
+construction. The lookback is capped at 26 hours, so anything older is simply gone.
+A task seen for the first time is seeded with the latest occurrence instead of run, so
+adding a definition never fires it immediately.
 
 ## Session hygiene
 
@@ -157,7 +168,8 @@ land?" without waiting for a tick.
 ## Deliberate limits
 
 * Minute granularity; no seconds, no randomised `H`.
-* One run per occurrence per task; no catch-up, no retry, no jitter.
+* One run per occurrence per task. Catch-up runs the most recent missed occurrence once,
+  never a backlog; no retry, no jitter.
 * No browser dashboard: `ledger.md` and `state.json` are the interface.
 * No per-task tool allowlist — a dispatched session has the workspace's normal tools.
 * No notification channel. A dispatched session cannot message an existing conversation

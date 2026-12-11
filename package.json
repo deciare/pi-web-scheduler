@@ -1,6 +1,6 @@
 {
   "name": "airi-pi-scheduler",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "description": "File-native scheduled agent tasks for PI WEB: definitions are Markdown files, state and ledger are plain text, dispatch uses the public pi-sessions capability.",

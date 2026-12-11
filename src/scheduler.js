@@ -43,6 +43,25 @@ export function dispatchPrompt(definition, { occurrence, trigger }) {
   return lines.join("\n");
 }
 
+/** How far back a missed occurrence may be recovered, in milliseconds. */
+export const MAX_CATCHUP_MS = 26 * 60 * 60 * 1000;
+
+/**
+ * The latest occurrence at or before `instant`, looking back at most `boundMs`.
+ * Used for catch-up: a run missed while the machine slept is dispatched once,
+ * under the occurrence it belonged to, not once per skipped occurrence.
+ */
+export function latestOccurrence(definition, instant, boundMs) {
+  const currentMinute = Math.floor(instant.getTime() / 60_000) * 60_000;
+  const floor = currentMinute - boundMs;
+  for (let ms = currentMinute - 60_000; ms >= floor; ms -= 60_000) {
+    const at = new Date(ms);
+    const parts = zonedParts(at, definition.timezone);
+    if (matches(definition.schedule.cron, parts)) return { key: occurrenceKey(parts), instant: at };
+  }
+  return undefined;
+}
+
 export function createScheduler(options) {
   const {
     directory,
@@ -53,6 +72,7 @@ export function createScheduler(options) {
     log = () => {},
     resolveWorkspace,
     dispatch,
+    hostIdentity = process.env.HOST_IDENTITY,
   } = options;
 
   const inFlight = new Set();
@@ -60,6 +80,21 @@ export function createScheduler(options) {
   const reportedDefinitionErrors = new Map();
   const workspaceCache = new Map();
   let running = false;
+  let previousTickAt;
+  let warnedMissingHost = false;
+
+  /** A definition with `host:` runs only where HOST_IDENTITY is one of its names. */
+  function hostAllows(definition) {
+    if (definition.hosts === undefined) return true;
+    if (hostIdentity === undefined || hostIdentity === "") {
+      if (!warnedMissingHost) {
+        warnedMissingHost = true;
+        log("warn", "HOST_IDENTITY is unset; `host:` filters are ignored");
+      }
+      return true;
+    }
+    return definition.hosts.includes(hostIdentity);
+  }
 
   async function resolveCached(path) {
     const cached = workspaceCache.get(path);
@@ -220,23 +255,45 @@ export function createScheduler(options) {
       const instant = new Date(now());
       for (const definition of definitions) {
         if (!definition.enabled) continue;
+        if (!hostAllows(definition)) continue;
         const previous = state.tasks[definition.slug] ?? {};
         let dueKey;
+        let trigger = "scheduled";
         if (definition.schedule.kind === "cron") {
           const parts = zonedParts(instant, definition.timezone);
-          if (!matches(definition.schedule.cron, parts)) continue;
-          const key = occurrenceKey(parts);
-          if (previous.lastOccurrence === key) continue;
-          dueKey = key;
+          if (matches(definition.schedule.cron, parts)) {
+            const key = occurrenceKey(parts);
+            if (previous.lastOccurrence === key) continue;
+            dueKey = key;
+          } else {
+            // Nothing matches this minute. A missed occurrence is recovered once
+            // when the gap since the last tick is large enough to have hidden it —
+            // overnight sleep, a restart, a suspended container.
+            const bound = previousTickAt === undefined
+              ? MAX_CATCHUP_MS
+              : Math.max(60_000, Math.min(instant.getTime() - previousTickAt, MAX_CATCHUP_MS));
+            const missed = latestOccurrence(definition, instant, bound);
+            if (missed === undefined) continue;
+            if (previous.lastOccurrence === undefined) {
+              // A task seen for the first time waits for its next occurrence;
+              // adding a definition must not fire it immediately.
+              state.tasks[definition.slug] = { ...previous, lastOccurrence: missed.key, lastTrigger: "seeded" };
+              await writeState(statePath, state);
+              continue;
+            }
+            if (missed.key <= previous.lastOccurrence) continue;
+            dueKey = missed.key;
+            trigger = "catch-up";
+          }
         } else {
           if (Date.parse(definition.schedule.at) > instant.getTime()) continue;
           if (previous.lastOccurrence === definition.schedule.at) continue;
           dueKey = definition.schedule.at;
         }
         // Claim the occurrence before awaiting, so a slow dispatch cannot double-fire.
-        state.tasks[definition.slug] = { ...previous, lastOccurrence: dueKey, lastTrigger: "scheduled" };
+        state.tasks[definition.slug] = { ...previous, lastOccurrence: dueKey, lastTrigger: trigger };
         await writeState(statePath, state);
-        const result = await launch(definition, dueKey, "scheduled");
+        const result = await launch(definition, dueKey, trigger);
         if (result !== undefined) {
           state.tasks[definition.slug] = {
             ...state.tasks[definition.slug],
@@ -251,6 +308,7 @@ export function createScheduler(options) {
       log("error", `scheduler tick failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
     } finally {
       running = false;
+      previousTickAt = now().getTime();
     }
   }
 

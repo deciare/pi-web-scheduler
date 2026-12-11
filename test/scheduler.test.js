@@ -15,7 +15,7 @@ ${overrides.extra ?? ""}---
 ${overrides.prompt ?? "Write the journal."}
 `;
 
-async function fixture({ clock, definitionText = definition(), resolveWorkspace } = {}) {
+async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity } = {}) {
   const root = await mkdtemp(join(tmpdir(), "scheduler-"));
   const directory = join(root, "automations");
   await mkdir(directory, { recursive: true });
@@ -31,6 +31,7 @@ async function fixture({ clock, definitionText = definition(), resolveWorkspace 
     now: () => time.value,
     log: (level, message) => logs.push(`${level}: ${message}`),
     resolveWorkspace: resolveWorkspace ?? (async () => ({ projectId: "project", workspaceId: "workspace" })),
+    hostIdentity,
     dispatch: async (input) => {
       calls.push(input);
       return { sessionId: `session-${String(calls.length)}`, completion: Promise.resolve({ status: "completed" }) };
@@ -109,9 +110,16 @@ test("a manual request dispatches without consuming the schedule", async () => {
     await context.scheduler.tick();
     assert.equal(context.calls.length, 1);
     assert.match(context.calls[0].prompt, /trigger: manual/u);
+    // The first sight of the task seeds the previous occurrence; it is not a run.
     const state = await context.state();
-    assert.equal(state.journal?.lastOccurrence, undefined);
+    assert.equal(state.journal?.lastOccurrence, "2026-11-05T07:15");
+    assert.equal(state.journal?.lastTrigger, "seeded");
     await assert.rejects(readFile(join(context.directory, ".state", "requests", "one.json"), "utf8"));
+    // And the schedule itself is still ahead of us: tomorrow's occurrence fires.
+    context.time.value = new Date("2026-11-06T12:15:00Z");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 2);
+    assert.match(context.calls[1].prompt, /trigger: scheduled/u);
   } finally {
     await context.cleanup();
   }
@@ -221,4 +229,43 @@ test("the dispatch prompt asks for archival unless the definition opts out", () 
 
   const withoutArchive = dispatchPrompt({ ...base, archive: false }, { occurrence: "x", trigger: "scheduled" });
   assert.doesNotMatch(withoutArchive, /archive_self/u);
+});
+
+test("recovers a missed occurrence once after a gap", async () => {
+  // 06:00 in New York on 5 November; the 07:15 occurrence has not happened yet.
+  const context = await fixture({ clock: { value: new Date("2026-11-05T11:00:00Z") } });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0);
+    // 09:00: the 07:15 occurrence went by while nothing was ticking.
+    context.time.value = new Date("2026-11-05T14:00:00Z");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.match(context.calls[0].prompt, /trigger: catch-up/u);
+    assert.match(context.calls[0].prompt, /occurrence: 2026-11-05T07:15/u);
+    // The next tick does not run it again.
+    context.time.value = new Date("2026-11-05T14:00:20Z");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("host: limits a task to one host identity", async () => {
+  const text = definition({ extra: "host: weiss\n" });
+  const elsewhere = await fixture({ hostIdentity: "val", definitionText: text });
+  try {
+    await elsewhere.scheduler.tick();
+    assert.equal(elsewhere.calls.length, 0);
+  } finally {
+    await elsewhere.cleanup();
+  }
+  const here = await fixture({ hostIdentity: "weiss", definitionText: text });
+  try {
+    await here.scheduler.tick();
+    assert.equal(here.calls.length, 1);
+  } finally {
+    await here.cleanup();
+  }
 });
