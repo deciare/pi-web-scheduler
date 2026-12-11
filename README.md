@@ -24,7 +24,8 @@ authoritative by accident.
 * **Definitions** are ordinary Markdown under git. Editing one changes the schedule on
   the next tick — no restart, no import, no migration.
 * **`state.json`** only prevents a duplicate run for the same occurrence. Delete it and
-  the worst case is one repeated run.
+  the worst case is one repeated run. **`alive`** is one line of ISO time, rewritten at
+  most once a minute; it only tells a restart how long the scheduler was away.
 * **`ledger.md`** is the record: one line per dispatch and outcome, append-only.
 * **`requests/`** is the manual-dispatch channel: write `{"slug":"journal"}` into a new
   `.json` file and the next tick dispatches it. The file is consumed.
@@ -78,9 +79,13 @@ consumed. An overdue `at` task runs once on the next start.
 since the previous tick hid an occurrence, it dispatches that occurrence — under its
 original key, with `trigger: catch-up` in the ledger — and then continues. A machine
 that slept through three beats gets one run, not three: catch-up is coalescing by
-construction. The lookback is capped at 26 hours, so anything older is simply gone.
-A task seen for the first time is seeded with the latest occurrence instead of run, so
-adding a definition never fires it immediately.
+construction.
+
+The gap is measured from the last tick that actually ran: in memory while the process
+lives, and across a restart from `.state/alive`, rewritten at most once a minute. A
+container that bounces in three seconds catches nothing up; a machine that slept eight
+hours catches up one run. The lookback is capped at 26 hours, so anything older is
+simply gone, and a first start with no `alive` stamp catches nothing up at all.
 
 ## Session hygiene
 

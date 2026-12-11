@@ -5,8 +5,8 @@
  * whole decision surface is testable without a daemon.
  */
 
-import { readdir, readFile, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { matches, occurrenceKey, zonedParts } from "./cron.js";
 import { loadDefinitions } from "./definition.js";
 import { appendLedger, ledgerLine } from "./ledger.js";
@@ -84,6 +84,39 @@ export function createScheduler(options) {
   let warnedMissingHost = false;
 
   /** A definition with `host:` runs only where HOST_IDENTITY is one of its names. */
+  // A restart is not a gap: the process can bounce in seconds and miss nothing.
+  // `.state/alive` records the last time a tick ran, at most once a minute, so a
+  // start knows how long the scheduler was actually absent.
+  const alivePath = join(dirname(statePath), "alive");
+  let aliveRead = false;
+  let aliveAt;
+  let aliveWrittenAt = 0;
+
+  async function restartGap(instant) {
+    if (!aliveRead) {
+      aliveRead = true;
+      try {
+        const stamp = Date.parse((await readFile(alivePath, "utf8")).trim());
+        if (Number.isFinite(stamp)) aliveAt = stamp;
+      } catch {
+        aliveAt = undefined;
+      }
+    }
+    if (aliveAt === undefined) return 0;
+    return Math.max(60_000, Math.min(instant.getTime() - aliveAt, MAX_CATCHUP_MS));
+  }
+
+  async function touchAlive(instant) {
+    if (instant.getTime() - aliveWrittenAt < 60_000) return;
+    aliveWrittenAt = instant.getTime();
+    try {
+      await mkdir(dirname(alivePath), { recursive: true });
+      await writeFile(alivePath, `${instant.toISOString()}\n`, "utf8");
+    } catch (error) {
+      log("warn", `could not write ${alivePath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
   function hostAllows(definition) {
     if (definition.hosts === undefined) return true;
     if (hostIdentity === undefined || hostIdentity === "") {
@@ -270,18 +303,11 @@ export function createScheduler(options) {
             // when the gap since the last tick is large enough to have hidden it —
             // overnight sleep, a restart, a suspended container.
             const bound = previousTickAt === undefined
-              ? MAX_CATCHUP_MS
+              ? await restartGap(instant)
               : Math.max(60_000, Math.min(instant.getTime() - previousTickAt, MAX_CATCHUP_MS));
             const missed = latestOccurrence(definition, instant, bound);
             if (missed === undefined) continue;
-            if (previous.lastOccurrence === undefined) {
-              // A task seen for the first time waits for its next occurrence;
-              // adding a definition must not fire it immediately.
-              state.tasks[definition.slug] = { ...previous, lastOccurrence: missed.key, lastTrigger: "seeded" };
-              await writeState(statePath, state);
-              continue;
-            }
-            if (missed.key <= previous.lastOccurrence) continue;
+            if (previous.lastOccurrence !== undefined && missed.key <= previous.lastOccurrence) continue;
             dueKey = missed.key;
             trigger = "catch-up";
           }
@@ -308,7 +334,9 @@ export function createScheduler(options) {
       log("error", `scheduler tick failed: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
     } finally {
       running = false;
-      previousTickAt = now().getTime();
+      const endedAt = now();
+      previousTickAt = endedAt.getTime();
+      await touchAlive(endedAt);
     }
   }
 

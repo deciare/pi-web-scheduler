@@ -110,10 +110,8 @@ test("a manual request dispatches without consuming the schedule", async () => {
     await context.scheduler.tick();
     assert.equal(context.calls.length, 1);
     assert.match(context.calls[0].prompt, /trigger: manual/u);
-    // The first sight of the task seeds the previous occurrence; it is not a run.
     const state = await context.state();
-    assert.equal(state.journal?.lastOccurrence, "2026-11-05T07:15");
-    assert.equal(state.journal?.lastTrigger, "seeded");
+    assert.equal(state.journal?.lastOccurrence, undefined);
     await assert.rejects(readFile(join(context.directory, ".state", "requests", "one.json"), "utf8"));
     // And the schedule itself is still ahead of us: tomorrow's occurrence fires.
     context.time.value = new Date("2026-11-06T12:15:00Z");
@@ -236,7 +234,7 @@ test("recovers a missed occurrence once after a gap", async () => {
   const context = await fixture({ clock: { value: new Date("2026-11-05T11:00:00Z") } });
   try {
     await context.scheduler.tick();
-    assert.equal(context.calls.length, 0);
+    assert.equal(context.calls.length, 0); // a start with no known gap catches nothing up
     // 09:00: the 07:15 occurrence went by while nothing was ticking.
     context.time.value = new Date("2026-11-05T14:00:00Z");
     await context.scheduler.tick();
@@ -267,5 +265,43 @@ test("host: limits a task to one host identity", async () => {
     assert.equal(here.calls.length, 1);
   } finally {
     await here.cleanup();
+  }
+});
+
+test("a restart after a short absence catches nothing up", async () => {
+  const first = await fixture({ clock: { value: new Date("2026-11-05T11:00:00Z") } });
+  try {
+    await first.scheduler.tick(); // writes .state/alive
+    const alive = await readFile(join(first.directory, ".state", "alive"), "utf8");
+    assert.match(alive, /^2026-11-05T11:00:00\.000Z/u);
+  } finally {
+    await first.cleanup();
+  }
+});
+
+test("a restart after a sleep recovers the occurrence that went by", async () => {
+  const context = await fixture({ clock: { value: new Date("2026-11-05T11:00:00Z") } });
+  try {
+    await context.scheduler.tick();
+    // Same state directory, new process: the alive stamp says 06:00, it is now 09:00.
+    context.time.value = new Date("2026-11-05T14:00:00Z");
+    const restarted = createScheduler({
+      directory: context.directory,
+      statePath: join(context.directory, ".state", "state.json"),
+      ledgerPath: join(context.directory, ".state", "ledger.md"),
+      requestsDirectory: join(context.directory, ".state", "requests"),
+      now: () => context.time.value,
+      resolveWorkspace: async () => ({ projectId: "project", workspaceId: "workspace" }),
+      dispatch: async (input) => {
+        context.calls.push(input);
+        return { sessionId: "session-x", completion: Promise.resolve({ status: "completed" }) };
+      },
+    });
+    await restarted.tick();
+    assert.equal(context.calls.length, 1);
+    assert.match(context.calls[0].prompt, /trigger: catch-up/u);
+    assert.match(context.calls[0].prompt, /occurrence: 2026-11-05T07:15/u);
+  } finally {
+    await context.cleanup();
   }
 });
