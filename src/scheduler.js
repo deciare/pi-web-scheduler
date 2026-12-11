@@ -47,6 +47,14 @@ export function dispatchPrompt(definition, { occurrence, trigger }) {
 export const MAX_CATCHUP_MS = 26 * 60 * 60 * 1000;
 
 /**
+ * How long one run may hold the single lane before a waiting run goes ahead
+ * anyway. A journal can legitimately take ten minutes; half an hour means the
+ * session is stuck, and a scheduler that never runs again because of one wedged
+ * session is worse than two runs overlapping.
+ */
+export const LANE_STALE_MS = 30 * 60 * 1000;
+
+/**
  * The latest occurrence at or before `instant`, looking back at most `boundMs`.
  * Used for catch-up: a run missed while the machine slept is dispatched once,
  * under the occurrence it belonged to, not once per skipped occurrence.
@@ -83,6 +91,11 @@ export function createScheduler(options) {
   let previousTickAt;
   let warnedMissingHost = false;
 
+  // One run at a time, across every task: two automations writing the same
+  // files or the same memory tree must not overlap. A dispatch takes the lane
+  // and holds it until its session's completion settles.
+  let laneHeldBy;
+
   /** A definition with `host:` runs only where HOST_IDENTITY is one of its names. */
   // A restart is not a gap: the process can bounce in seconds and miss nothing.
   // `.state/alive` records the last time a tick ran, at most once a minute, so a
@@ -115,6 +128,31 @@ export function createScheduler(options) {
     } catch (error) {
       log("warn", `could not write ${alivePath}: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /** Wait for the lane, then take it. The returned release is idempotent. */
+  async function acquireLane(definition, instant) {
+    while (laneHeldBy !== undefined) {
+      const age = instant.getTime() - laneHeldBy.startedAt;
+      if (age >= LANE_STALE_MS) {
+        log("warn", `run ${laneHeldBy.slug} has held the lane ${Math.round(age / 60_000)}m; launching ${definition.slug} anyway`);
+        break;
+      }
+      await laneHeldBy.done;
+    }
+    let release;
+    const done = new Promise((resolve) => {
+      release = resolve;
+    });
+    const entry = { slug: definition.slug, startedAt: instant.getTime(), done };
+    laneHeldBy = entry;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (laneHeldBy === entry) laneHeldBy = undefined;
+      release();
+    };
   }
 
   function hostAllows(definition) {
@@ -172,7 +210,9 @@ export function createScheduler(options) {
     }
 
     inFlight.add(definition.slug);
+    let releaseLane = () => {};
     try {
+      releaseLane = await acquireLane(definition, now());
       const run = await dispatch({
         projectId: selection.projectId,
         workspaceId: selection.workspaceId,
@@ -192,11 +232,13 @@ export function createScheduler(options) {
         .catch((error) => record(definition, occurrence, trigger, "failed", {
           sessionId: run.sessionId,
           note: error instanceof Error ? error.message : String(error),
-        }));
+        }))
+        .finally(releaseLane);
       pending.add(completion);
       void completion.finally(() => pending.delete(completion));
       return { sessionId: run.sessionId };
     } catch (error) {
+      releaseLane();
       await record(definition, occurrence, trigger, "failed", {
         note: error instanceof Error ? error.message : String(error),
       });

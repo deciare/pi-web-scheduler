@@ -305,3 +305,42 @@ test("a restart after a sleep recovers the occurrence that went by", async () =>
     await context.cleanup();
   }
 });
+
+test("one run at a time across tasks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-lane-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  const text = (name) => `---\nname: ${name}\nschedule: "15 7 * * *"\ntimezone: America/New_York\nworkspace: /data/home/airi\n---\nDo ${name}.\n`;
+  await writeFile(join(directory, "a.md"), text("A"), "utf8");
+  await writeFile(join(directory, "b.md"), text("B"), "utf8");
+  const calls = [];
+  let releaseFirst;
+  const scheduler = createScheduler({
+    directory,
+    statePath: join(directory, ".state", "state.json"),
+    ledgerPath: join(directory, ".state", "ledger.md"),
+    requestsDirectory: join(directory, ".state", "requests"),
+    now: () => new Date("2026-11-05T12:15:00Z"),
+    log: () => {},
+    resolveWorkspace: async () => ({ projectId: "p", workspaceId: "w" }),
+    dispatch: async (input) => {
+      calls.push(input);
+      if (calls.length === 1) {
+        return { sessionId: "s1", completion: new Promise((resolve) => { releaseFirst = resolve; }) };
+      }
+      return { sessionId: "s2", completion: Promise.resolve({ status: "completed" }) };
+    },
+  });
+  try {
+    const tick = scheduler.tick();
+    for (let attempt = 0; attempt < 50 && releaseFirst === undefined; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    assert.equal(calls.length, 1, "the second task must not be dispatched yet");
+    releaseFirst({ status: "completed" });
+    await tick;
+    assert.equal(calls.length, 2, "the second task runs once the first finishes");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

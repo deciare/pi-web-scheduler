@@ -78,6 +78,14 @@ runs inside the session daemon.
 Nothing is retried. A failed launch is recorded as `failed` and that occurrence is
 consumed. An overdue `at` task runs once on the next start.
 
+**One run at a time.** Every dispatch takes a single lane and holds it until that
+session's completion settles, so two tasks cannot be writing the same files or the same
+memory tree at once. Runs queue behind each other, including several catch-ups after a
+sleep. A run that holds the lane for more than 30 minutes is treated as stuck: the
+waiting run goes ahead anyway and the bypass is logged, because a scheduler that never
+runs again on account of one wedged session is worse than two runs overlapping. The lane
+serialises automation runs only — a session a person started is invisible to it.
+
 **A missed scheduled occurrence is caught up once.** When a tick finds that the gap
 since the previous tick hid an occurrence, it dispatches that occurrence — under its
 original key, with `trigger: catch-up` in the ledger — and then continues. A machine
