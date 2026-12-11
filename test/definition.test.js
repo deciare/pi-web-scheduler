@@ -121,3 +121,11 @@ test("host is a comma-separated allowlist and absent means anywhere", () => {
   const two = valid.replace("---\n\nWrite", "host: val, weiss\n---\n\nWrite");
   assert.deepEqual(parseDefinition(two, "/tmp/journal.md").hosts, ["val", "weiss"]);
 });
+
+test("folder is trimmed and bounds its length", () => {
+  assert.equal(parseDefinition(valid, "/tmp/journal.md").folder, undefined);
+  const withFolder = valid.replace("---\n\nWrite", "folder:  Beats \n---\n\nWrite");
+  assert.equal(parseDefinition(withFolder, "/tmp/journal.md").folder, "Beats");
+  const empty = valid.replace("---\n\nWrite", "folder: \"  \"\n---\n\nWrite");
+  assert.throws(() => parseDefinition(empty, "/tmp/journal.md"), /folder must not be empty/u);
+});

@@ -46,6 +46,7 @@ thinkingLevel: high                       # optional
 enabled: true                             # optional, default true
 archive: true                             # optional, default true
 host: val                                 # optional: only on these hosts
+folder: Beats                             # optional: file the session here
 ---
 
 The prompt, verbatim. The dispatched session receives this body unchanged,
@@ -64,6 +65,8 @@ Rules:
   disable a schedule;
 * `archive: false` removes the closing archival instruction (see below). Use it for a
   task whose conversation you mean to read, not for one whose artifact is the point;
+* `folder: Beats` files the dispatched conversation into that folder in the navigation
+  tree, creating it at the top level if it is missing (see below);
 * `host: val` (or `host: val, weiss`) limits a task to machines whose `HOST_IDENTITY`
   matches. Absent means anywhere; an unset identity ignores the filter and logs a
   warning once, because a scheduler that silently runs nowhere is the worse failure.
@@ -85,6 +88,23 @@ sleep. A run that holds the lane for more than 30 minutes is treated as stuck: t
 waiting run goes ahead anyway and the bypass is logged, because a scheduler that never
 runs again on account of one wedged session is worse than two runs overlapping. The lane
 serialises automation runs only — a session a person started is invisible to it.
+
+## Filing the conversation
+
+`folder: Beats` puts the dispatched session into a folder in pi-web's navigation tree.
+It is filed at dispatch, and archiving prunes a placement — that is patch `0009`'s
+settled rule, and it is the right way round here: a run that archived itself needed no
+attention and leaves no row behind, and a run that stayed open is filed where a person
+will look for it.
+
+This is the one place the scheduler is house-specific, so it is built to disappear. The
+folder routes are patches `0009`/`0010`, not host capabilities: there is no capability
+that sets a placement, only one that reads it. An unpatched pi-web answers 404, and the
+module then turns itself off for the life of the process with a single info line. A
+failed placement is logged and never fails the run — navigation metadata for a
+conversation that already exists is not a reason to call it failed.
+
+The daemon URL comes from `PI_WEB_SESSIOND_URL`, which the image already sets.
 
 **Scheduled runs wait for a quiet machine.** Before claiming an occurrence the
 scheduler asks the host catalog whether any session anywhere is `busy` — streaming,

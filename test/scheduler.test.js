@@ -15,7 +15,7 @@ ${overrides.extra ?? ""}---
 ${overrides.prompt ?? "Write the journal."}
 `;
 
-async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity, isBusy } = {}) {
+async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity, isBusy, placeIntoFolder } = {}) {
   const root = await mkdtemp(join(tmpdir(), "scheduler-"));
   const directory = join(root, "automations");
   await mkdir(directory, { recursive: true });
@@ -33,6 +33,7 @@ async function fixture({ clock, definitionText = definition(), resolveWorkspace,
     resolveWorkspace: resolveWorkspace ?? (async () => ({ projectId: "project", workspaceId: "workspace" })),
     hostIdentity,
     isBusy,
+    placeIntoFolder,
     dispatch: async (input) => {
       calls.push(input);
       return { sessionId: `session-${String(calls.length)}`, completion: Promise.resolve({ status: "completed" }) };
@@ -371,6 +372,39 @@ test("waits for the machine to be quiet, then runs", async () => {
     context.time.value = new Date("2026-11-05T12:15:20Z");
     await context.scheduler.tick();
     assert.equal(context.calls.length, 1, "the occurrence runs at the first quiet tick");
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("files the dispatched session into the definition's folder", async () => {
+  const placed = [];
+  const context = await fixture({
+    definitionText: definition({ extra: "folder: Beats\n" }),
+    placeIntoFolder: async (sessionId, folder) => {
+      placed.push([sessionId, folder]);
+      return true;
+    },
+  });
+  try {
+    await context.scheduler.tick();
+    assert.deepEqual(placed, [["session-1", "Beats"]]);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("a failing placement does not fail the run", async () => {
+  const context = await fixture({
+    definitionText: definition({ extra: "folder: Beats\n" }),
+    placeIntoFolder: async () => {
+      throw new Error("daemon gone");
+    },
+  });
+  try {
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 1);
+    assert.match(await context.ledger(), /journal \| scheduled .* \| completed/u);
   } finally {
     await context.cleanup();
   }
