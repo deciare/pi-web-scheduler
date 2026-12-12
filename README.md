@@ -89,6 +89,23 @@ waiting run goes ahead anyway and the bypass is logged, because a scheduler that
 runs again on account of one wedged session is worse than two runs overlapping. The lane
 serialises automation runs only — a session a person started is invisible to it.
 
+## Checking definitions
+
+`node scripts/validate.js [--directory DIR]` parses every definition with *this copy's*
+parser, prints each task's schedule, host, folder and next run, and exits non-zero if any
+file is rejected. It prints its own name, version and path in the first line, because the
+failure it exists for is skew: a definition can be valid for one copy of the package and
+not another. Run it from the installed copy to ask "will the daemon accept these?", and
+from the source tree to ask "will the next install?".
+
+The plugin's health says the same thing without being asked: a rejected file makes it
+report `degraded — N definition(s) rejected`, with the first error, so a task that has
+silently stopped running is visible in Settings as well as in the ledger.
+
+One rule follows from the same failure: **install the code that understands a new key
+before putting the key in a definition.** A running scheduler rejects an unknown key
+rather than ignoring it, so the definition stops running until the new code loads.
+
 ## Filing the conversation
 
 `folder: Beats` puts the dispatched session into a folder in pi-web's navigation tree.

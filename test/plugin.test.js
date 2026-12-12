@@ -138,3 +138,51 @@ test("the panel's peer reads and edits the same files the tick reads", async () 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("health reports rejected definitions instead of pretending to be fine", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-health-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "good.md"),
+    `---\nname: Good\nat: ${new Date(Date.now() + 86_400_000).toISOString()}\ntimezone: UTC\nworkspace: ${root}\n---\nSay hello.\n`,
+    "utf8",
+  );
+  const abort = new AbortController();
+  const context = {
+    settings: { directory },
+    logger: { debug() {}, info() {}, warn() {}, error() {} },
+    lifetimeSignal: abort.signal,
+  };
+  const capabilities = {
+    resolve(capability) {
+      if (capability.id === "catalog") {
+        return {
+          version: 1,
+          projects: { list: async () => [] },
+          workspaces: { list: async () => [] },
+          sessions: { list: async () => [] },
+        };
+      }
+      if (capability.id === "pi-sessions") return { version: 1, run: async () => ({ sessionId: "s", completion: Promise.resolve({ status: "completed" }) }) };
+      throw new Error(`unexpected capability ${capability.id}`);
+    },
+  };
+  const activation = plugin.activate(context);
+  try {
+    await activation.start({ capabilities });
+    assert.equal((await activation.health()).status, "healthy");
+    await writeFile(
+      join(directory, "bad.md"),
+      `---\nname: Bad\nat: ${new Date(Date.now() + 86_400_000).toISOString()}\ntimezone: UTC\nworkspace: ${root}\nnonsense: 1\n---\nSay hello.\n`,
+      "utf8",
+    );
+    const degraded = await activation.health();
+    assert.equal(degraded.status, "degraded");
+    assert.match(degraded.message, /1 definition\(s\) rejected/u);
+    await writeFile(join(directory, "bad.md"), "", "utf8");
+  } finally {
+    await activation.dispose();
+    await rm(root, { recursive: true, force: true });
+  }
+});

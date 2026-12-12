@@ -12,6 +12,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createScheduler } from "./src/scheduler.js";
 import { createNavigation } from "./src/navigation.js";
+import { loadDefinitions } from "./src/definition.js";
 import { createAutomationsApi } from "./src/automations.js";
 import { createPeer } from "./src/peer.js";
 
@@ -147,10 +148,22 @@ const plugin = {
         context.lifetimeSignal.removeEventListener("abort", quiesce);
         await scheduler?.drain();
       },
-      health() {
-        return started
-          ? { status: "healthy", message: `watching ${directory}` }
-          : { status: "degraded", message: "scheduler has not started" };
+      async health() {
+        if (!started) return { status: "degraded", message: "scheduler has not started" };
+        try {
+          const { definitions, errors } = await loadDefinitions(directory);
+          if (errors.length > 0) {
+            // A rejected definition is a task that has silently stopped running.
+            // The ledger has the detail; this is the part someone will see.
+            return {
+              status: "degraded",
+              message: `${String(errors.length)} definition(s) rejected — ${errors[0].message}`,
+            };
+          }
+          return { status: "healthy", message: `watching ${directory}: ${String(definitions.length)} task(s)` };
+        } catch (error) {
+          return { status: "degraded", message: `cannot read ${directory}: ${error instanceof Error ? error.message : String(error)}` };
+        }
       },
     };
   },
