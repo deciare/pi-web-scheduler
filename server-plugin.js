@@ -12,6 +12,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { createScheduler } from "./src/scheduler.js";
 import { createNavigation } from "./src/navigation.js";
+import { loadDefinitions } from "./src/definition.js";
+import { createAutomationsApi } from "./src/automations.js";
+import { createPeer } from "./src/peer.js";
 
 const TICK_MS = 15_000;
 
@@ -101,7 +104,17 @@ const plugin = {
     };
     context.lifetimeSignal.addEventListener("abort", quiesce, { once: true });
 
+    // The panel's reads and edits go through the same files the tick reads, so
+    // a change is live on the next tick and nothing has to be reloaded.
+    const automations = createAutomationsApi({
+      directory,
+      requestsDirectory: join(stateDirectory, "requests"),
+      ledgerPath: join(stateDirectory, "ledger.md"),
+      hostIdentity: process.env.HOST_IDENTITY,
+    });
+
     return {
+      peer: createPeer(automations),
       start({ capabilities }) {
         if (started) return;
         const catalog = capabilities.resolve(CATALOG);
@@ -135,10 +148,22 @@ const plugin = {
         context.lifetimeSignal.removeEventListener("abort", quiesce);
         await scheduler?.drain();
       },
-      health() {
-        return started
-          ? { status: "healthy", message: `watching ${directory}` }
-          : { status: "degraded", message: "scheduler has not started" };
+      async health() {
+        if (!started) return { status: "degraded", message: "scheduler has not started" };
+        try {
+          const { definitions, errors } = await loadDefinitions(directory);
+          if (errors.length > 0) {
+            // A rejected definition is a task that has silently stopped running.
+            // The ledger has the detail; this is the part someone will see.
+            return {
+              status: "degraded",
+              message: `${String(errors.length)} definition(s) rejected — ${errors[0].message}`,
+            };
+          }
+          return { status: "healthy", message: `watching ${directory}: ${String(definitions.length)} task(s)` };
+        } catch (error) {
+          return { status: "degraded", message: `cannot read ${directory}: ${error instanceof Error ? error.message : String(error)}` };
+        }
       },
     };
   },

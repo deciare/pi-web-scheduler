@@ -2,7 +2,9 @@
 
 ## A visual dashboard for automations
 
-**Asked by Aria, 2026-12-11.** Wanted, deferred.
+**Asked by Aria, 2026-12-11.** Server half landed 2026-12-11 (`src/automations.js`,
+`src/peer.js`, wired through `activate`'s `peer.request`); the browser half is what
+remains, and the package is still server-only until it exists.
 
 A panel listing every configured automation with its schedule and timezone, the time and
 status of its last run, the time of its next run, and buttons to run it now, enable or
@@ -26,6 +28,41 @@ Constraints that shape it, in order:
 Cost to weigh: the package stops being server-only, and a browser entry is a second
 thing to install and reload. Worth it if there is more than one automation; at four it
 is a convenience.
+
+### What the server half now provides
+
+Six peer operations, each a thin wrapper over `src/automations.js` and each answering in
+the `{ ok, data }` / `{ ok, error }` envelope the host renders as a transport failure if
+thrown:
+
+| operation | input | does |
+| --- | --- | --- |
+| `automations.list` | `{}` | every definition with schedule, next run, last ledger line, `hostMatch`; per-file parse errors reported beside the list, never instead of it |
+| `automations.read` | `{ slug }` | the file verbatim plus its parsed summary |
+| `automations.write` | `{ slug, text }` | validates with `parseDefinition` **before** writing; a rejected edit leaves the running definition untouched |
+| `automations.enabled` | `{ slug, enabled }` | rewrites only the `enabled:` line, keeping its comment and every other byte; inserts the key above the closing `---` when absent; re-parses before writing |
+| `automations.run` | `{ slug }` | drops `requests/<slug>-<epoch>.json`; the next tick consumes it — no new daemon route |
+| `automations.remove` | `{ slug }` | moves the file to `.state/archive/<slug>-<iso>.md`; never deletes |
+
+Next run is computed with `nextAfter` from `src/cron.js`, the same function `scripts/next.js`
+uses, so the panel cannot drift from the CLI. Writes are temp-file + rename. Slugs must
+match `[A-Za-z0-9][A-Za-z0-9._-]*` and must resolve to an existing definition, so no input
+reaches the filesystem as a path.
+
+### What the browser half needs
+
+1. `browser/` built with esbuild into a committed bundle, following
+   `pi-web-file-manager`'s layout (`src/browser/index.ts` manifest, one panel element):
+   `piWeb.plugins[0].browserModule` + `browserRoot`, which /data/pi-web discovers from
+   `package.json`.
+2. A panel that renders one row per automation: name, cron expression and timezone,
+   `next.local`, last status and stamp, and four buttons (run / enable or disable / edit /
+   delete). Run and enable are single peer calls; edit posts the whole file back through
+   `automations.write`, which is also the validation gate.
+3. `peer.request` is reached through `panelContext.backend.forScope({ kind: "machine" })`,
+   as the file manager does; there is no URL and no fetch.
+4. Deleting is a move into `.state/archive` — say so in the confirmation, because a panel
+   that implies permanent deletion would misrepresent what happens.
 
 ## Done
 

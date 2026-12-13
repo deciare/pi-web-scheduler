@@ -28,7 +28,10 @@ authoritative by accident.
   the next tick — no restart, no import, no migration.
 * **`state.json`** only prevents a duplicate run for the same occurrence. Delete it and
   the worst case is one repeated run. **`alive`** is one line of ISO time, rewritten at
-  most once a minute; it only tells a restart how long the scheduler was away.
+  most once a minute; it only tells a restart how long the scheduler was away. A host
+  whose tasks are all filtered out by `host:` never writes it — a mirror that stamps
+  liveness writes a file the other host also writes, and a two-host sync then reports a
+  conflict on every run.
 * **`ledger.md`** is the record: one line per dispatch and outcome, append-only.
 * **`requests/`** is the manual-dispatch channel: write `{"slug":"journal"}` into a new
   `.json` file and the next tick dispatches it. The file is consumed.
@@ -70,6 +73,9 @@ Rules:
 * `host: val` (or `host: val, weiss`) limits a task to machines whose `HOST_IDENTITY`
   matches. Absent means anywhere; an unset identity ignores the filter and logs a
   warning once, because a scheduler that silently runs nowhere is the worse failure.
+  The filter applies to manual requests too: a request for a task this host may not run
+  is logged and *left in the directory*, because the host it was meant for may be
+  reading the same one.
 
 ## Dispatch
 
@@ -88,6 +94,23 @@ sleep. A run that holds the lane for more than 30 minutes is treated as stuck: t
 waiting run goes ahead anyway and the bypass is logged, because a scheduler that never
 runs again on account of one wedged session is worse than two runs overlapping. The lane
 serialises automation runs only — a session a person started is invisible to it.
+
+## Checking definitions
+
+`node scripts/validate.js [--directory DIR]` parses every definition with *this copy's*
+parser, prints each task's schedule, host, folder and next run, and exits non-zero if any
+file is rejected. It prints its own name, version and path in the first line, because the
+failure it exists for is skew: a definition can be valid for one copy of the package and
+not another. Run it from the installed copy to ask "will the daemon accept these?", and
+from the source tree to ask "will the next install?".
+
+The plugin's health says the same thing without being asked: a rejected file makes it
+report `degraded — N definition(s) rejected`, with the first error, so a task that has
+silently stopped running is visible in Settings as well as in the ledger.
+
+One rule follows from the same failure: **install the code that understands a new key
+before putting the key in a definition.** A running scheduler rejects an unknown key
+rather than ignoring it, so the definition stops running until the new code loads.
 
 ## Filing the conversation
 
