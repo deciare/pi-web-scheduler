@@ -64,6 +64,20 @@ reaches the filesystem as a path.
 4. Deleting is a move into `.state/archive` — say so in the confirmation, because a panel
    that implies permanent deletion would misrepresent what happens.
 
+## Per-host state when both machines run tasks
+
+**Asked by Aria, 2026-12-13.** `host:` already chooses which tasks run where, but the
+runtime files assumed one dispatcher: `state.json` read-modify-written whole by two
+hosts loses the other's `lastOccurrence`, `alive` measured each host's gap from the
+other's ticks, and `ledger.md` was two appenders into a file the sync resolved
+whole-file.
+
+Done: `state.<host>.json`, `alive.<host>`, `ledger.<host>.md`, with `default` when
+`HOST_IDENTITY` is unset, a one-time carry-forward from the shared files, and
+`requests/` left shared on purpose because a manual run may be dropped on the machine
+that does not run that task. The remaining question is only housekeeping: the sync tool
+must exclude the per-host files, which is `policy.json` on the host rather than code.
+
 ## Done
 
 ### File automation sessions into a folder-tree folder

@@ -8,15 +8,48 @@
  * are ordinary files under git.
  */
 
+import { copyFileSync, existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { createScheduler } from "./src/scheduler.js";
+import { stateLocations } from "./src/host-paths.js";
 import { createNavigation } from "./src/navigation.js";
 import { loadDefinitions } from "./src/definition.js";
 import { createAutomationsApi } from "./src/automations.js";
 import { createPeer } from "./src/peer.js";
 
 const TICK_MS = 15_000;
+
+/**
+ * Carry the pre-per-host files forward, once.
+ *
+ * Before state became per host, one `state.json`, one `alive` and one `ledger.md`
+ * held the whole machine's history. A host that upgrades should not start from
+ * nothing: an empty state store costs a repeated run for every task whose last
+ * occurrence is forgotten, and an empty ledger loses the record of runs that did
+ * happen. So the first start with no per-host file copies the shared one and says
+ * so. The copy is a starting point, not a link — the old file is never read again,
+ * and a host that has already migrated is left alone.
+ */
+function migrateLegacyState(locations, log) {
+  const stateDirectory = dirname(locations.statePath);
+  const pairs = [
+    ["state.json", locations.statePath],
+    ["alive", locations.alivePath],
+    ["ledger.md", locations.ledgerPath],
+  ];
+  for (const [name, target] of pairs) {
+    if (existsSync(target)) continue;
+    const legacy = join(stateDirectory, name);
+    if (!existsSync(legacy)) continue;
+    try {
+      copyFileSync(legacy, target);
+      log("info", `${target} did not exist; carried ${name} forward`);
+    } catch (error) {
+      log("warn", `could not copy ${legacy}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
 
 // Capabilities are matched by (pluginId, id, version), so the descriptors can be
 // declared here; `parse` validates the shape this plugin actually relies on.
@@ -106,10 +139,11 @@ const plugin = {
 
     // The panel's reads and edits go through the same files the tick reads, so
     // a change is live on the next tick and nothing has to be reloaded.
+    const locations = stateLocations(stateDirectory, process.env.HOST_IDENTITY);
     const automations = createAutomationsApi({
       directory,
-      requestsDirectory: join(stateDirectory, "requests"),
-      ledgerPath: join(stateDirectory, "ledger.md"),
+      requestsDirectory: locations.requestsDirectory,
+      ledgerPath: locations.ledgerPath,
       hostIdentity: process.env.HOST_IDENTITY,
     });
 
@@ -124,11 +158,13 @@ const plugin = {
         // a 404 leaves it quietly off.
         const daemonUrl = typeof process.env["PI_WEB_SESSIOND_URL"] === "string" ? process.env["PI_WEB_SESSIOND_URL"] : "";
         const navigation = daemonUrl === "" ? undefined : createNavigation({ baseUrl: daemonUrl, log });
+        migrateLegacyState(locations, log);
         scheduler = createScheduler({
           directory,
-          statePath: join(stateDirectory, "state.json"),
-          ledgerPath: join(stateDirectory, "ledger.md"),
-          requestsDirectory: join(stateDirectory, "requests"),
+          statePath: locations.statePath,
+          alivePath: locations.alivePath,
+          ledgerPath: locations.ledgerPath,
+          requestsDirectory: locations.requestsDirectory,
           log,
           resolveWorkspace: workspaceResolver(catalog),
           dispatch: (input) => sessions.run(input),
