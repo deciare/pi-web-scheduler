@@ -271,6 +271,42 @@ test("host: limits a task to one host identity", async () => {
   }
 });
 
+test("a host that may run nothing does not stamp liveness", async () => {
+  const text = definition({ extra: "host: weiss\n" });
+  const away = await fixture({ hostIdentity: "val", definitionText: text });
+  try {
+    await away.scheduler.tick();
+    await assert.rejects(readFile(join(away.directory, ".state", "alive"), "utf8"));
+  } finally {
+    await away.cleanup();
+  }
+  const home = await fixture({ hostIdentity: "weiss", definitionText: text });
+  try {
+    await home.scheduler.tick();
+    assert.match(await readFile(join(home.directory, ".state", "alive"), "utf8"), /^2026-11-05T12:15:00\.000Z/u);
+  } finally {
+    await home.cleanup();
+  }
+});
+
+test("a dispatch request for another host is left for that host", async () => {
+  const text = definition({ extra: "host: weiss\n" });
+  const context = await fixture({ hostIdentity: "val", definitionText: text });
+  try {
+    const requests = join(context.directory, ".state", "requests");
+    await mkdir(requests, { recursive: true });
+    const request = join(requests, "one.json");
+    await writeFile(request, JSON.stringify({ slug: "journal" }), "utf8");
+    await context.scheduler.tick();
+    assert.equal(context.calls.length, 0);
+    // Not consumed: another host reads the same directory, and deleting the
+    // request here would take the run away from it.
+    assert.match(await readFile(request, "utf8"), /journal/u);
+  } finally {
+    await context.cleanup();
+  }
+});
+
 test("a restart after a short absence catches nothing up", async () => {
   const first = await fixture({ clock: { value: new Date("2026-11-05T11:00:00Z") } });
   try {

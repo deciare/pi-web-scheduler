@@ -28,7 +28,10 @@ authoritative by accident.
   the next tick — no restart, no import, no migration.
 * **`state.json`** only prevents a duplicate run for the same occurrence. Delete it and
   the worst case is one repeated run. **`alive`** is one line of ISO time, rewritten at
-  most once a minute; it only tells a restart how long the scheduler was away.
+  most once a minute; it only tells a restart how long the scheduler was away. A host
+  whose tasks are all filtered out by `host:` never writes it — a mirror that stamps
+  liveness writes a file the other host also writes, and a two-host sync then reports a
+  conflict on every run.
 * **`ledger.md`** is the record: one line per dispatch and outcome, append-only.
 * **`requests/`** is the manual-dispatch channel: write `{"slug":"journal"}` into a new
   `.json` file and the next tick dispatches it. The file is consumed.
@@ -70,6 +73,9 @@ Rules:
 * `host: val` (or `host: val, weiss`) limits a task to machines whose `HOST_IDENTITY`
   matches. Absent means anywhere; an unset identity ignores the filter and logs a
   warning once, because a scheduler that silently runs nowhere is the worse failure.
+  The filter applies to manual requests too: a request for a task this host may not run
+  is logged and *left in the directory*, because the host it was meant for may be
+  reading the same one.
 
 ## Dispatch
 

@@ -99,6 +99,8 @@ export function createScheduler(options) {
   let running = false;
   let previousTickAt;
   let warnedMissingHost = false;
+  let warnedForeignRequest = false;
+  let dispatchableHere = false;
 
   // One run at a time, across every task: two automations writing the same
   // files or the same memory tree must not overlap. A dispatch takes the lane
@@ -313,6 +315,16 @@ export function createScheduler(options) {
         await rm(file, { force: true });
         continue;
       }
+      if (!hostAllows(definition)) {
+        // Left in place deliberately: the host the request was meant for may read
+        // the same directory, and consuming it here would take the run away from
+        // the host that can actually do it.
+        if (!warnedForeignRequest) {
+          warnedForeignRequest = true;
+          log("info", `dispatch request ${name} is for another host; leaving it for that host`);
+        }
+        continue;
+      }
       const occurrence = `manual-${new Date(now()).toISOString()}`;
       const result = await launch(definition, occurrence, "manual");
       await rm(file, { force: true });
@@ -368,9 +380,16 @@ export function createScheduler(options) {
       if (launched.length > 0) await writeState(statePath, state);
 
       busyThisTick = undefined;
+      // Whether this host can run anything at all. A host whose definitions are
+      // all filtered out by `host:` still ticks, but it is not awake in any sense
+      // the record needs, so it must not stamp `.state/alive` — on a two-host
+      // setup a mirror that stamps liveness writes a file the other host also
+      // writes, and the sync tool then reports a conflict on every run.
+      dispatchableHere = false;
       for (const definition of definitions) {
         if (!definition.enabled) continue;
         if (!hostAllows(definition)) continue;
+        dispatchableHere = true;
         // Fresh per definition: a previous launch may have blocked for minutes.
         const instant = new Date(now());
         const previous = state.tasks[definition.slug] ?? {};
@@ -430,7 +449,7 @@ export function createScheduler(options) {
       running = false;
       const endedAt = now();
       previousTickAt = endedAt.getTime();
-      await touchAlive(endedAt);
+      if (dispatchableHere) await touchAlive(endedAt);
     }
   }
 
