@@ -19,20 +19,28 @@ authoritative by accident.
   journal.md            ← a task: front matter + the prompt, verbatim
   heartbeat.md          ← another task
   .state/
-    state.json          ← last occurrence per task; safe to delete
-    ledger.md           ← append-only run log; safe to delete
+    state.<host>.json   ← last occurrence per task; safe to delete
+    alive.<host>        ← one line of ISO time, at most once a minute
+    ledger.<host>.md    ← append-only run log; safe to delete
     requests/           ← drop a JSON file here to dispatch a task now
 ```
 
+`<host>` is `HOST_IDENTITY` lowercased, or `default` when it is unset. The three
+machine-owned files are per host because two hosts sharing one definitions directory
+may run *different* tasks, and one shared store has two writers: whichever tick finishes
+second silently drops the other's `lastOccurrence`, which is the duplicate the file
+exists to prevent. `requests/` is not per host — a manual run may be dropped on the
+machine that is not the one that runs that task.
+
 * **Definitions** are ordinary Markdown under git. Editing one changes the schedule on
   the next tick — no restart, no import, no migration.
-* **`state.json`** only prevents a duplicate run for the same occurrence. Delete it and
+* **`state.<host>.json`** only prevents a duplicate run for the same occurrence. Delete it and
   the worst case is one repeated run. **`alive`** is one line of ISO time, rewritten at
   most once a minute; it only tells a restart how long the scheduler was away. A host
   whose tasks are all filtered out by `host:` never writes it — a mirror that stamps
   liveness writes a file the other host also writes, and a two-host sync then reports a
   conflict on every run.
-* **`ledger.md`** is the record: one line per dispatch and outcome, append-only.
+* **`ledger.<host>.md`** is the record: one line per dispatch and outcome, append-only.
 * **`requests/`** is the manual-dispatch channel: write `{"slug":"journal"}` into a new
   `.json` file and the next tick dispatches it. The file is consumed.
 
@@ -144,10 +152,12 @@ that slept through three beats gets one run, not three: catch-up is coalescing b
 construction.
 
 The gap is measured from the last tick that actually ran: in memory while the process
-lives, and across a restart from `.state/alive`, rewritten at most once a minute. A
+lives, and across a restart from `.state/alive.<host>`, rewritten at most once a minute. A
 container that bounces in three seconds catches nothing up; a machine that slept eight
 hours catches up one run. The lookback is capped at 26 hours, so anything older is
-simply gone, and a first start with no `alive` stamp catches nothing up at all.
+simply gone, and a first start with no `alive` stamp catches nothing up at all. The stamp
+is per host, so one machine being away never moves the other's catch-up window — and a
+host whose tasks are all filtered out by `host:` never writes one at all.
 
 ## Session hygiene
 
@@ -239,7 +249,7 @@ land?" without waiting for a tick.
 * Minute granularity; no seconds, no randomised `H`.
 * One run per occurrence per task. Catch-up runs the most recent missed occurrence once,
   never a backlog; no retry, no jitter.
-* No browser dashboard: `ledger.md` and `state.json` are the interface.
+* No browser dashboard: `ledger.<host>.md` and `state.<host>.json` are the interface.
 * No per-task tool allowlist — a dispatched session has the workspace's normal tools.
 * No notification channel. A dispatched session cannot message an existing conversation
   without a fixed session id; if that becomes necessary, the next step is a router task

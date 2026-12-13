@@ -83,6 +83,7 @@ export function createScheduler(options) {
     statePath,
     ledgerPath,
     requestsDirectory,
+    alivePath: alivePathOption,
     now = () => new Date(),
     log = () => {},
     resolveWorkspace,
@@ -135,7 +136,7 @@ export function createScheduler(options) {
   // A restart is not a gap: the process can bounce in seconds and miss nothing.
   // `.state/alive` records the last time a tick ran, at most once a minute, so a
   // start knows how long the scheduler was actually absent.
-  const alivePath = join(dirname(statePath), "alive");
+  const alivePath = alivePathOption ?? join(dirname(statePath), "alive");
   let aliveRead = false;
   let aliveAt;
   let aliveWrittenAt = 0;

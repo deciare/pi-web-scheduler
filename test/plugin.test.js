@@ -5,6 +5,21 @@ import { join } from "node:path";
 import test from "node:test";
 import plugin from "../server-plugin.js";
 
+// The state files are per host, so a test that reads one has to know which host
+// it is pretending to be rather than inheriting the machine's identity.
+const HOST = "testhost";
+
+function useTestHost() {
+  const previous = process.env.HOST_IDENTITY;
+  process.env.HOST_IDENTITY = HOST;
+  return () => {
+    if (previous === undefined) delete process.env.HOST_IDENTITY;
+    else process.env.HOST_IDENTITY = previous;
+  };
+}
+
+const ledgerPath = (directory) => join(directory, ".state", `ledger.${HOST}.md`);
+
 test("activation wires definitions, the catalog and the pi-sessions capability", async () => {
   const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
   const directory = join(root, "automations");
@@ -46,6 +61,7 @@ test("activation wires definitions, the catalog and the pi-sessions capability",
     },
   };
 
+  const restoreHost = useTestHost();
   const activation = plugin.activate(context);
   try {
     await activation.start({ capabilities });
@@ -62,11 +78,12 @@ test("activation wires definitions, the catalog and the pi-sessions capability",
     let ledger = "";
     for (let attempt = 0; attempt < 50 && !/smoke \| scheduled/u.test(ledger); attempt += 1) {
       await new Promise((resolve) => setTimeout(resolve, 20));
-      ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
+      ledger = await readFile(ledgerPath(directory), "utf8").catch(() => "");
     }
     assert.match(ledger, /smoke \| scheduled/u);
   } finally {
     await activation.dispose();
+    restoreHost();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -82,6 +99,7 @@ test("activation refuses an unknown workspace path without throwing", async () =
   );
   const abort = new AbortController();
   const context = { settings: { directory }, logger: { debug() {}, info() {}, warn() {}, error() {} }, lifetimeSignal: abort.signal };
+  const restoreHost = useTestHost();
   const activation = plugin.activate(context);
   try {
     await activation.start({
@@ -93,13 +111,14 @@ test("activation refuses an unknown workspace path without throwing", async () =
       },
     });
     for (let attempt = 0; attempt < 50; attempt += 1) {
-      const ledger = await readFile(join(directory, ".state", "ledger.md"), "utf8").catch(() => "");
+      const ledger = await readFile(ledgerPath(directory), "utf8").catch(() => "");
       if (ledger.includes("no registered workspace")) return;
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
     assert.fail("the ledger never recorded the unresolvable workspace");
   } finally {
     await activation.dispose();
+    restoreHost();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -116,6 +135,7 @@ test("the panel's peer reads and edits the same files the tick reads", async () 
   );
   const abort = new AbortController();
   const context = { settings: { directory }, logger: { debug() {}, info() {}, warn() {}, error() {} }, lifetimeSignal: abort.signal };
+  const restoreHost = useTestHost();
   const activation = plugin.activate(context);
   try {
     const listed = await activation.peer.request({ operation: "automations.list", input: {} });
@@ -135,6 +155,7 @@ test("the panel's peer reads and edits the same files the tick reads", async () 
     assert.match(await readFile(join(directory, "panel.md"), "utf8"), /enabled: false/u);
   } finally {
     await activation.dispose();
+    restoreHost();
     await rm(root, { recursive: true, force: true });
   }
 });
@@ -168,6 +189,7 @@ test("health reports rejected definitions instead of pretending to be fine", asy
       throw new Error(`unexpected capability ${capability.id}`);
     },
   };
+  const restoreHost = useTestHost();
   const activation = plugin.activate(context);
   try {
     await activation.start({ capabilities });
@@ -183,6 +205,7 @@ test("health reports rejected definitions instead of pretending to be fine", asy
     await writeFile(join(directory, "bad.md"), "", "utf8");
   } finally {
     await activation.dispose();
+    restoreHost();
     await rm(root, { recursive: true, force: true });
   }
 });
