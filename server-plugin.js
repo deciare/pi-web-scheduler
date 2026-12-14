@@ -131,6 +131,8 @@ const plugin = {
     let scheduler;
     let timer;
     let started = false;
+    // Hoisted: `health()` reports on it, and `start()` is where it is made.
+    let navigation;
     const quiesce = () => {
       if (timer !== undefined) clearInterval(timer);
       timer = undefined;
@@ -157,7 +159,12 @@ const plugin = {
         // only on a pi-web carrying the house folder patches. No URL, no feature;
         // a 404 leaves it quietly off.
         const daemonUrl = typeof process.env["PI_WEB_SESSIOND_URL"] === "string" ? process.env["PI_WEB_SESSIOND_URL"] : "";
-        const navigation = daemonUrl === "" ? undefined : createNavigation({ baseUrl: daemonUrl, log });
+        navigation = daemonUrl === "" ? undefined : createNavigation({ baseUrl: daemonUrl, log });
+        if (navigation === undefined) {
+          // Silence here is the worst option: a task with `folder:` looks
+          // configured and behaves unfiled, and nothing says why.
+          log("info", "folder filing is off: PI_WEB_SESSIOND_URL is not set, so the daemon's own routes are unreachable");
+        }
         migrateLegacyState(locations, log);
         scheduler = createScheduler({
           directory,
@@ -196,7 +203,15 @@ const plugin = {
               message: `${String(errors.length)} definition(s) rejected — ${errors[0].message}`,
             };
           }
-          return { status: "healthy", message: `watching ${directory}: ${String(definitions.length)} task(s)` };
+          const filing = navigation === undefined
+            ? "folder filing off (no PI_WEB_SESSIOND_URL)"
+            : navigation.availability() === "unavailable"
+              ? "folder filing off (no navigation route)"
+              : navigation.lastOutcome() === "failed"
+                ? "folder filing attempted and every attempt failed"
+                : undefined;
+          const message = `watching ${directory}: ${String(definitions.length)} task(s)`;
+          return { status: "healthy", message: filing === undefined ? message : `${message}; ${filing}` };
         } catch (error) {
           return { status: "degraded", message: `cannot read ${directory}: ${error instanceof Error ? error.message : String(error)}` };
         }

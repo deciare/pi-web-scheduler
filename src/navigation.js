@@ -24,6 +24,7 @@ const placements = (sessionId) => `/navigation/placements/${encodeURIComponent(s
 export function createNavigation({ baseUrl, log = () => {}, timeoutMs = 3000, fetchImpl = globalThis.fetch }) {
   const root = baseUrl.endsWith("/") ? baseUrl : `${baseUrl}/`;
   let availability = "unknown"; // unknown | available | unavailable
+  let lastOutcome = "none"; // none | ok | failed
   let said = false;
 
   const call = (path, init = {}) =>
@@ -41,6 +42,11 @@ export function createNavigation({ baseUrl, log = () => {}, timeoutMs = 3000, fe
   const folderNamed = (tree, name) => (Array.isArray(tree?.folders) ? tree.folders : []).find((folder) => folder?.name === name);
 
   return {
+    /** unknown until a call has been tried, then available or unavailable. */
+    availability: () => availability,
+    /** The outcome of the most recent placement, so a status line can say it. */
+    lastOutcome: () => lastOutcome,
+
     /**
      * File one conversation into a folder, creating the folder if it is missing.
      * Returns true when the placement is written, false otherwise. Never throws.
@@ -82,8 +88,21 @@ export function createNavigation({ baseUrl, log = () => {}, timeoutMs = 3000, fe
           body: JSON.stringify({ folderIds: [folder.id] }),
         });
         if (!placed.ok) throw new Error(`placing answered ${String(placed.status)}`);
+        // A 200 means the write was accepted, not that the store kept it. A
+        // placement for a session the tree cannot see yet is accepted and then
+        // dropped on the next write, so the only honest success is reading it
+        // back. Costs one GET; without it every early attempt looks like a win.
+        const after = await readTree().catch(() => undefined);
+        if (after?.placements !== undefined) {
+          const kept = after.placements[sessionId];
+          if (!Array.isArray(kept) || !kept.includes(folder.id)) {
+            throw new Error("the placement was accepted and then dropped: the folder store cannot see this session yet");
+          }
+        }
+        lastOutcome = "ok";
         return true;
       } catch (error) {
+        lastOutcome = "failed";
         log("warn", `could not file ${sessionId} into "${folderName}": ${error instanceof Error ? error.message : String(error)}`);
         return false;
       }

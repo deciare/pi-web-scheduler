@@ -77,7 +77,11 @@ Rules:
 * `archive: false` removes the closing archival instruction (see below). Use it for a
   task whose conversation you mean to read, not for one whose artifact is the point;
 * `folder: Beats` files the dispatched conversation into that folder in the navigation
-  tree, creating it at the top level if it is missing (see below);
+  tree, creating it at the top level if it is missing (see below). An unconfirmed placement is
+  written to `placements.<host>.json` and retried on every tick until the folder store
+  reads it back: how long a new session takes to become visible depends on the machine,
+  so a fixed number of retries is a guess about hardware. Entries expire after ten minutes — forty ticks, far more than the wait ever needs.
+  Health says when filing is off entirely;
 * `host: val` (or `host: val, weiss`) limits a task to machines whose `HOST_IDENTITY`
   matches. Absent means anywhere; an unset identity ignores the filter and logs a
   warning once, because a scheduler that silently runs nowhere is the worse failure.

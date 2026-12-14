@@ -123,6 +123,45 @@ test("activation refuses an unknown workspace path without throwing", async () =
   }
 });
 
+test("health reports whether folder filing is on", async () => {
+  const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
+  const directory = join(root, "automations");
+  await mkdir(directory, { recursive: true });
+  await writeFile(
+    join(directory, "smoke.md"),
+    `---\nname: Smoke\nat: 2026-01-01T00:00:00Z\ntimezone: UTC\nworkspace: ${root}\nfolder: Continuity\n---\nSay hello.\n`,
+    "utf8",
+  );
+  const abort = new AbortController();
+  const context = { settings: { directory }, logger: { debug() {}, info() {}, warn() {}, error() {} }, lifetimeSignal: abort.signal };
+  const restoreHost = useTestHost();
+  const previousUrl = process.env.PI_WEB_SESSIOND_URL;
+  delete process.env.PI_WEB_SESSIOND_URL;
+  const activation = plugin.activate(context);
+  try {
+    assert.equal((await activation.health()).status, "degraded");
+    await activation.start({
+      capabilities: {
+        resolve: (capability) =>
+          capability.id === "catalog"
+            ? { version: 1, projects: { list: async () => [] }, workspaces: { list: async () => [] }, sessions: { list: async () => [] } }
+            : { version: 1, run: async () => ({ sessionId: "x", completion: Promise.resolve({ status: "completed" }) }) },
+      },
+    });
+    const health = await activation.health();
+    assert.equal(health.status, "healthy");
+    // Silence was the bug: a task with `folder:` looked configured and behaved
+    // unfiled, and nothing said why.
+    assert.match(health.message, /folder filing off \(no PI_WEB_SESSIOND_URL\)/u);
+  } finally {
+    await activation.dispose();
+    if (previousUrl !== undefined) process.env.PI_WEB_SESSIOND_URL = previousUrl;
+    restoreHost();
+    // The first tick is fire-and-forget: it can still be writing state.
+    await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 });
+  }
+});
+
 test("the panel's peer reads and edits the same files the tick reads", async () => {
   const root = await mkdtemp(join(tmpdir(), "scheduler-plugin-"));
   const directory = join(root, "automations");
