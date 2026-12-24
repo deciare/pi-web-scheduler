@@ -15,7 +15,7 @@ ${overrides.extra ?? ""}---
 ${overrides.prompt ?? "Write the journal."}
 `;
 
-async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity, isBusy, placeIntoFolder } = {}) {
+async function fixture({ clock, definitionText = definition(), resolveWorkspace, hostIdentity, isBusy, placeIntoFolder, placementRetryMs } = {}) {
   const root = await mkdtemp(join(tmpdir(), "scheduler-"));
   const directory = join(root, "automations");
   await mkdir(directory, { recursive: true });
@@ -34,6 +34,9 @@ async function fixture({ clock, definitionText = definition(), resolveWorkspace,
     hostIdentity,
     isBusy,
     placeIntoFolder,
+    // No backoff in tests: the real delays exist to outlast a session becoming
+    // persisted, and nothing here becomes anything.
+    placementRetryMs: placementRetryMs ?? [0],
     dispatch: async (input) => {
       calls.push(input);
       return { sessionId: `session-${String(calls.length)}`, completion: Promise.resolve({ status: "completed" }) };
@@ -425,6 +428,37 @@ test("files the dispatched session into the definition's folder", async () => {
   try {
     await context.scheduler.tick();
     assert.deepEqual(placed, [["session-1", "Beats"]]);
+  } finally {
+    await context.cleanup();
+  }
+});
+
+test("a placement that is too early is retried on later ticks, not on a timer", async () => {
+  const attempts = [];
+  let visible = false;
+  const context = await fixture({
+    definitionText: definition({ extra: "folder: Beats\n" }),
+    placeIntoFolder: async (sessionId, folder) => {
+      attempts.push([sessionId, folder]);
+      return visible;
+    },
+  });
+  try {
+    await context.scheduler.tick();
+    // The store cannot see the session yet, so the intent is written down.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(attempts.length >= 1);
+    const queued = JSON.parse(await readFile(join(context.directory, ".state", "placements.json"), "utf8").catch(() => "{}"));
+    assert.ok(Object.keys(queued).length === 1, "the intent outlives the attempt");
+
+    // Ten minutes later, with the session visible: the next tick finishes it.
+    visible = true;
+    context.time.value = new Date("2026-11-05T12:25:00Z");
+    await context.scheduler.tick();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.ok(attempts.length >= 2);
+    const after = JSON.parse(await readFile(join(context.directory, ".state", "placements.json"), "utf8").catch(() => "{}"));
+    assert.deepEqual(after, {}, "a confirmed placement is not retried again");
   } finally {
     await context.cleanup();
   }

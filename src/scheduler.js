@@ -6,7 +6,7 @@
  */
 
 import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { matches, occurrenceKey, zonedParts } from "./cron.js";
 import { loadDefinitions } from "./definition.js";
 import { appendLedger, ledgerLine } from "./ledger.js";
@@ -52,6 +52,16 @@ export const MAX_CATCHUP_MS = 26 * 60 * 60 * 1000;
  * session is stuck, and a scheduler that never runs again because of one wedged
  * session is worse than two runs overlapping.
  */
+/**
+ * How long an unconfirmed placement is worth retrying: ten minutes.
+ *
+ * The wait is only ever for a session to be registered as hosted, which takes
+ * seconds and would take a minute on a badly loaded host. Ten minutes is forty
+ * ticks — far more than that window — while still surviving a short restart, and
+ * it stops a session that will never resolve from being retried all day.
+ */
+export const PLACEMENT_EXPIRE_MS = 10 * 60 * 1000;
+
 export const LANE_STALE_MS = 30 * 60 * 1000;
 
 /**
@@ -94,6 +104,8 @@ export function createScheduler(options) {
   } = options;
 
   const inFlight = new Set();
+  /** Sessions already filed, so the post-completion attempt can skip them. */
+  const filed = new Set();
   const pending = new Set();
   const reportedDefinitionErrors = new Map();
   const workspaceCache = new Map();
@@ -137,6 +149,9 @@ export function createScheduler(options) {
   // `.state/alive` records the last time a tick ran, at most once a minute, so a
   // start knows how long the scheduler was actually absent.
   const alivePath = alivePathOption ?? join(dirname(statePath), "alive");
+  // Named after the liveness file's host suffix, so two hosts sharing a
+  // definitions directory never share a queue.
+  const placementsPath = join(dirname(statePath), `placements${basename(alivePath).replace(/^alive/u, "")}.json`);
   let aliveRead = false;
   let aliveAt;
   let aliveWrittenAt = 0;
@@ -164,6 +179,90 @@ export function createScheduler(options) {
     } catch (error) {
       log("warn", `could not write ${alivePath}: ${error instanceof Error ? error.message : String(error)}`);
     }
+  }
+
+  /**
+   * File a dispatched conversation, retrying while its transcript does not exist.
+   *
+   * A placement is dropped for a session the folder store cannot see, and a
+   * session created one moment ago is hosted before it is persisted — so the
+   * first attempt after dispatch is routinely too early, and the run then lands
+   * ungrouped with nothing in the ledger to say so. Each attempt is idempotent,
+   * so retrying costs a three-line write in the common case. Never throws: a lost
+   * folder entry must not fail a run.
+   */
+  async function fileIntoFolder(sessionId, folder) {
+    if (placeIntoFolder === undefined || filed.has(sessionId)) return false;
+    try {
+      if (await placeIntoFolder(sessionId, folder)) {
+        filed.add(sessionId);
+        return true;
+      }
+    } catch (error) {
+      log("warn", `could not file ${sessionId} into "${folder}": ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return false;
+  }
+
+  /**
+   * A placement that has not been confirmed yet, kept on disk.
+   *
+   * How long a session takes to become visible to the folder store is a property
+   * of the machine — five seconds here, longer on a loaded host — so any fixed
+   * ladder of retries is a guess about hardware. The intent is written down
+   * instead and re-tried on every tick until the read-back confirms it, which
+   * makes the wait unbounded and survives a restart, at the cost of one small
+   * file. Entries older than a day are dropped: a session that never became
+   * visible is gone.
+   */
+  async function readPendingPlacements() {
+    try {
+      const parsed = JSON.parse(await readFile(placementsPath, "utf8"));
+      if (parsed !== null && typeof parsed === "object") return parsed;
+    } catch (error) {
+      if (error.code !== "ENOENT") log("warn", `could not read ${placementsPath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return {};
+  }
+
+  async function writePendingPlacements(entries) {
+    try {
+      await mkdir(dirname(placementsPath), { recursive: true });
+      await writeFile(placementsPath, `${JSON.stringify(entries, null, 1)}\n`, "utf8");
+    } catch (error) {
+      log("warn", `could not write ${placementsPath}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  async function queuePlacement(sessionId, folder) {
+    const entries = await readPendingPlacements();
+    entries[sessionId] = { folder, at: now().toISOString() };
+    await writePendingPlacements(entries);
+    if (await fileIntoFolder(sessionId, folder)) {
+      const after = await readPendingPlacements();
+      delete after[sessionId];
+      await writePendingPlacements(after);
+    }
+  }
+
+  /** One attempt per outstanding placement, on every tick. */
+  async function flushPlacements() {
+    const entries = await readPendingPlacements();
+    const ids = Object.keys(entries);
+    if (ids.length === 0) return;
+    let changed = false;
+    for (const sessionId of ids) {
+      const entry = entries[sessionId];
+      if (typeof entry?.folder !== "string") { delete entries[sessionId]; changed = true; continue; }
+      const at = Date.parse(entry.at);
+      if (Number.isFinite(at) && now().getTime() - at > PLACEMENT_EXPIRE_MS) {
+        delete entries[sessionId]; changed = true;
+        log("info", `gave up filing ${sessionId} into "${entry.folder}": the session never became visible`);
+        continue;
+      }
+      if (await fileIntoFolder(sessionId, entry.folder)) { delete entries[sessionId]; changed = true; }
+    }
+    if (changed) await writePendingPlacements(entries);
   }
 
   /** Wait for the lane, then take it. The returned release is idempotent. */
@@ -260,11 +359,17 @@ export function createScheduler(options) {
       if (definition.folder !== undefined && placeIntoFolder !== undefined) {
         // Navigation metadata for a conversation that already exists: never a
         // reason for the run to be called failed.
-        await Promise.resolve()
-          .then(() => placeIntoFolder(run.sessionId, definition.folder))
-          .catch(() => false);
+        void queuePlacement(run.sessionId, definition.folder);
       }
       const completion = Promise.resolve(run.completion)
+        .then((result) => {
+          // One more attempt once the turn is over, immediately and without
+          // holding anything up: the ladder above covers a session that is
+          // created and idles, this covers one whose transcript only appears
+          // when it finishes.
+          if (definition.folder !== undefined) void fileIntoFolder(run.sessionId, definition.folder);
+          return result;
+        })
         .then((result) => {
           const status = result?.status === "completed" ? "completed" : result?.status === "cancelled" ? "cancelled" : "failed";
           return record(definition, occurrence, trigger, status, {
@@ -379,6 +484,10 @@ export function createScheduler(options) {
         };
       }
       if (launched.length > 0) await writeState(statePath, state);
+
+      // Outstanding placements get one attempt per tick: a session that was not
+      // visible when it was created becomes visible when it becomes visible.
+      await flushPlacements();
 
       busyThisTick = undefined;
       // Whether this host can run anything at all. A host whose definitions are
