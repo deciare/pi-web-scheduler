@@ -53,7 +53,7 @@ schedule: "15 7 * * *"          # or:  at: 2026-11-06T09:00:00-05:00
 timezone: America/New_York
 workspace: /data/home/airi      # must be a registered PI WEB workspace
 model: openrouter/@preset/mimo-v2-6-pro   # optional
-thinking_level: high                      # optional, pi-friend-memory's key name
+thinkingLevel: high                       # optional
 enabled: true                             # optional, default true
 archive: true                             # optional, default true
 host: val                                 # optional: only on these hosts

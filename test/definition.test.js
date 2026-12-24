@@ -72,15 +72,8 @@ test("rejects unknown keys, missing workspace, bad timezone and empty body", () 
   assert.throws(() => parseDefinition(valid.replace("Write the journal.", ""), "/tmp/x.md"), /prompt body is empty/u);
 });
 
-test("accepts thinking_level, pi-friend-memory's spelling, and rejects both spellings at once", () => {
-  const snake = parseDefinition(valid.replace("thinkingLevel: high", "thinking_level: high"), "/tmp/x.md");
-  assert.equal(snake.thinkingLevel, "high");
-  const both = valid.replace("thinkingLevel: high", "thinkingLevel: high\nthinking_level: low");
-  assert.throws(() => parseDefinition(both, "/tmp/x.md"), /not both/u);
-});
-
 test("rejects an invalid thinking level and honours enabled: false", () => {
-  assert.throws(() => parseDefinition(valid.replace("thinkingLevel: high", "thinkingLevel: extreme"), "/tmp/x.md"), /thinking_level must be one of/u);
+  assert.throws(() => parseDefinition(valid.replace("thinkingLevel: high", "thinkingLevel: extreme"), "/tmp/x.md"), /thinkingLevel must be one of/u);
   const disabled = parseDefinition(valid.replace("thinkingLevel: high", "thinkingLevel: high\nenabled: false"), "/tmp/x.md");
   assert.equal(disabled.enabled, false);
 });
