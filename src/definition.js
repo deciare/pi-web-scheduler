@@ -11,7 +11,7 @@
  *   timezone: America/New_York
  *   workspace: /data/home/airi
  *   model: openrouter/@preset/mimo-v2-6-pro   # optional
- *   thinkingLevel: high                       # optional
+ *   thinking_level: high                      # optional: pi-friend-memory's key name
  *   enabled: true                             # optional, default true
  *   archive: false                            # optional, default true
  *   host: val                                 # optional: only on these hosts
@@ -34,6 +34,7 @@ const KNOWN_KEYS = new Set([
   "timezone",
   "workspace",
   "model",
+  "thinking_level",
   "thinkingLevel",
   "enabled",
   "archive",
@@ -119,9 +120,16 @@ export function parseDefinition(text, file) {
   }
 
   const model = optional(fields.model, file, "model");
-  const thinkingLevel = optional(fields.thinkingLevel, file, "thinkingLevel");
+  // `thinking_level` is pi-friend-memory's spelling; `thinkingLevel` is this
+  // definition format's older one. Both are read, one at a time.
+  const snakeLevel = optional(fields.thinking_level, file, "thinking_level");
+  const camelLevel = optional(fields.thinkingLevel, file, "thinkingLevel");
+  if (snakeLevel !== undefined && camelLevel !== undefined) {
+    throw new Error(`${file}: give either thinking_level or thinkingLevel, not both`);
+  }
+  const thinkingLevel = snakeLevel ?? camelLevel;
   if (thinkingLevel !== undefined && !THINKING_LEVELS.includes(thinkingLevel)) {
-    throw new Error(`${file}: thinkingLevel must be one of ${THINKING_LEVELS.join(", ")}`);
+    throw new Error(`${file}: thinking_level must be one of ${THINKING_LEVELS.join(", ")}`);
   }
 
   return Object.freeze({
