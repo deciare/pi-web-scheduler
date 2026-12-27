@@ -91,7 +91,8 @@ const PANEL_STYLES = `
   dialog.dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
   dialog.dialog h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
   dialog.dialog p { margin: 0 0 10px; }
-  .draft { box-sizing: border-box; width: 100%; min-height: 46vh; resize: vertical; border: 1px solid var(--pi-border); border-radius: 8px; background: var(--pi-bg); color: var(--pi-text); padding: 8px 10px; font: 12px/1.5 var(--pi-mono, ui-monospace, monospace); }
+  .draft { box-sizing: border-box; width: 100%; min-height: 46vh; resize: vertical; border: 1px solid var(--pi-border); border-radius: 6px; background: var(--pi-bg); color: var(--pi-text); padding: 10px 12px; font: 13px/1.5 var(--pi-mono, ui-monospace, monospace); }
+  .draft:focus-visible { outline: 2px solid var(--pi-accent); outline-offset: 1px; }
   .dialog-footer { display: flex; justify-content: flex-end; gap: 6px; margin-top: 10px; }
   .dialog-note { color: var(--pi-muted); font-size: 12px; }
   .path { font: 12px var(--pi-mono, ui-monospace, monospace); overflow-wrap: anywhere; }
