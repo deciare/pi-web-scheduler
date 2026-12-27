@@ -355,7 +355,8 @@ function definePanel() {
 
       const directory = data && typeof data.directory === "string" ? data.directory : "";
       const host = data && typeof data.hostIdentity === "string" && data.hostIdentity !== "" ? data.hostIdentity : "unset";
-      const meta = directory === "" ? `host ${host}` : `${directory} · host ${host}`;
+      // No data yet (loading, or the list failed): do not claim a host we have not heard from.
+      const meta = data === undefined ? "" : directory === "" ? `host ${host}` : `${directory} · host ${host}`;
 
       let dialog = "";
       if (editing !== undefined) dialog = this.#renderEditDialog(editing);
@@ -366,7 +367,7 @@ function definePanel() {
           <header class="panel-header">
             <div>
               <h2>Automations</h2>
-              <p class="meta">${escapeHtml(meta)}</p>
+              ${meta === "" ? "" : `<p class="meta">${escapeHtml(meta)}</p>`}
             </div>
             <div class="ui-toolbar-group">
               <button class="ui-button ui-button--action ui-button--compact" data-action="refresh"${this.#loading === true ? " disabled" : ""}>Refresh</button>
