@@ -176,6 +176,25 @@ test("the peer wraps results and failures in envelopes", async () => {
   assert.equal(unknown.error.code, "EINVAL");
 });
 
+test("peer replies are plain JSON, with no undefined record properties", async () => {
+  const { api } = await fixture();
+  const peer = createPeer(api);
+  const listed = await peer.request({ operation: "automations.list", input: {} });
+  assert.equal(listed.ok, true);
+  // The host rejects a reply containing undefined (an omitted model, a cron
+  // schedule's absent `at`), so the peer must have dropped those keys.
+  const undefinedPaths = [];
+  (function walk(value, path) {
+    if (value === undefined) { undefinedPaths.push(path); return; }
+    if (value !== null && typeof value === "object") {
+      for (const [key, item] of Object.entries(value)) walk(item, `${path}.${key}`);
+    }
+  })(listed, "reply");
+  assert.deepEqual(undefinedPaths, []);
+  assert.equal(Object.hasOwn(listed.data.automations[0], "model"), false);
+  assert.equal("at" in listed.data.automations[0].schedule, false);
+});
+
 test("lastRuns keeps the newest line per slug and strips the session field", () => {
   const last = lastRuns(
     [
