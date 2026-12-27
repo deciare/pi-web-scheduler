@@ -382,6 +382,14 @@ function definePanel() {
         if (textarea instanceof HTMLTextAreaElement) textarea.value = editing.text;
         const element = this.#root.querySelector("dialog.edit-dialog");
         if (element instanceof HTMLDialogElement && !element.open) element.showModal();
+        // A modal focuses the first field and puts the caret at the end of its
+        // text, leaving the visible file scrolled to the prompt body with the
+        // front matter — the schedule, timezone, host — out of sight. The file
+        // opens at the top instead; the whole definition is editable either way.
+        if (textarea instanceof HTMLTextAreaElement) {
+          textarea.setSelectionRange(0, 0);
+          textarea.scrollTop = 0;
+        }
       } else if (pending !== undefined) {
         const element = this.#root.querySelector("dialog.delete-dialog");
         if (element instanceof HTMLDialogElement && !element.open) element.showModal();
