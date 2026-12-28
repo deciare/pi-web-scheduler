@@ -219,12 +219,12 @@ session daemon must restart and the browser reload for the browser module to be 
 
 ## Install and enable
 
-**In this deployment the loaded copy is not this directory.** `settings.json` points at
-`/data/pi-web/packages/airi-scheduler`, a copy on the pi-web data volume, so an edit here
-changes nothing until it is installed across and the daemon restarts:
+**In this deployment the loaded copy is not this directory.** PI WEB discovers the live
+copy at `/data/pi-web/plugins/airi-scheduler`, a directory on the pi-web data volume, so
+an edit here changes nothing until it is installed across and the daemon restarts:
 
 ```sh
-node scripts/install.js          # $PI_WEB_DATA_DIR/packages, otherwise pass the directory
+node scripts/install.js          # $PI_WEB_DATA_DIR/plugins, otherwise pass the directory
 ```
 
 That is deliberate, and it is the house pattern: the live instance loads a known-good
@@ -232,25 +232,24 @@ copy, never the tree being edited. Edits here are drafts until the copy is refre
 The installer stages the copy and swaps it in, refuses a destination it cannot identify,
 and leaves the previous install in place if the copy fails.
 
-1. Add the package path to Pi's package list. In `/data/pi-agent/settings.json`:
+This is a PI WEB plugin only, with no Pi extension component. It is discovered by PI WEB
+from the local plugins directory (`$PI_WEB_DATA_DIR/plugins`) and appears under **Other
+PI WEB plugins**. Do **not** list it in Pi's `packages` as well: the same plugin id would
+be declared twice, and PI WEB would report a duplicate-id conflict.
 
-   ```json
-   "packages": [ … , "../pi-web/packages/airi-scheduler" ]
-   ```
-
-2. Enable the plugin. In `/data/config/pi-web/config.json`:
+1. Enable the plugin. In `/data/config/pi-web/config.json`:
 
    ```json
    "plugins": { "airi-scheduler": { "enabled": true } }
    ```
 
-3. Restart the session daemon (host side; this interrupts active sessions):
+2. Restart the session daemon (host side; this interrupts active sessions):
 
    ```sh
    pi-web-docker restart-sessiond     # or: docker compose restart sessiond
    ```
 
-4. Reload the browser. The ledger gets a line on the first dispatch; until then the task
+3. Reload the browser. The ledger gets a line on the first dispatch; until then the task
    count is the only sign it is running.
 
 Optional: `plugins.airi-scheduler.settings.directory` overrides
