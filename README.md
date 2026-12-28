@@ -1,7 +1,9 @@
 # pi-web-scheduler
 
 **A PI WEB server plugin, not a Pi extension.** It runs inside the session daemon and
-dispatches ordinary sessions; it adds no `pi` tools, and Pi never loads it.
+dispatches ordinary sessions; it adds no `pi` tools, and Pi never loads it. Its browser
+half is the **Automations** panel (see [Dashboard](#dashboard)), which reads and edits
+the same definition files through the package's peer channel.
 
 Scheduled agent tasks for PI WEB where **the files are the source of truth** and the
 machine state is disposable.
@@ -199,14 +201,30 @@ is 01:00–04:00 and 06:00–10:00 UTC, Monday to Friday, excluding Chinese publ
 holidays; everything else is half price. Avoid 01–04 and 06–10 by an hour — that is,
 00, 05, 11–23 — and let weekends fall wherever they fall.
 
+## Dashboard
+
+The **Automations** panel is an application tab (third column, `scheduler.automations`;
+`browser/pi-web-plugin.js`) listing every task with its schedule and timezone, its last
+ledger line, its next run, and buttons to **Run now**, **Enable/Disable**, **Edit** and
+**Delete**. It is plain DOM — no bundler, no dependencies — and reads and mutates only
+through the server half's six peer operations (`src/peer.js`): a run drops a request
+file, enable/disable rewrites the `enabled:` line, save validates the whole definition
+before it replaces the running one, and delete moves the file to `.state/archive/`
+(saying so in the confirmation). The panel stores nothing, so the files stay the only
+authority, and it shows parse errors beside the list rather than instead of it.
+
+Editing a task's front matter or prompt in the panel is the same edit as in a text
+editor; a change lands on the next tick. After installing or upgrading the package the
+session daemon must restart and the browser reload for the browser module to be served.
+
 ## Install and enable
 
-**In this deployment the loaded copy is not this directory.** `settings.json` points at
-`/data/pi-web/packages/airi-scheduler`, a copy on the pi-web data volume, so an edit here
-changes nothing until it is installed across and the daemon restarts:
+**In this deployment the loaded copy is not this directory.** PI WEB discovers the live
+copy at `/data/pi-web/plugins/airi-scheduler`, a directory on the pi-web data volume, so
+an edit here changes nothing until it is installed across and the daemon restarts:
 
 ```sh
-node scripts/install.js          # $PI_WEB_DATA_DIR/packages, otherwise pass the directory
+node scripts/install.js          # $PI_WEB_DATA_DIR/plugins, otherwise pass the directory
 ```
 
 That is deliberate, and it is the house pattern: the live instance loads a known-good
@@ -214,25 +232,24 @@ copy, never the tree being edited. Edits here are drafts until the copy is refre
 The installer stages the copy and swaps it in, refuses a destination it cannot identify,
 and leaves the previous install in place if the copy fails.
 
-1. Add the package path to Pi's package list. In `/data/pi-agent/settings.json`:
+This is a PI WEB plugin only, with no Pi extension component. It is discovered by PI WEB
+from the local plugins directory (`$PI_WEB_DATA_DIR/plugins`) and appears under **Other
+PI WEB plugins**. Do **not** list it in Pi's `packages` as well: the same plugin id would
+be declared twice, and PI WEB would report a duplicate-id conflict.
 
-   ```json
-   "packages": [ … , "../pi-web/packages/airi-scheduler" ]
-   ```
-
-2. Enable the plugin. In `/data/config/pi-web/config.json`:
+1. Enable the plugin. In `/data/config/pi-web/config.json`:
 
    ```json
    "plugins": { "airi-scheduler": { "enabled": true } }
    ```
 
-3. Restart the session daemon (host side; this interrupts active sessions):
+2. Restart the session daemon (host side; this interrupts active sessions):
 
    ```sh
    pi-web-docker restart-sessiond     # or: docker compose restart sessiond
    ```
 
-4. Reload the browser. The ledger gets a line on the first dispatch; until then the task
+3. Reload the browser. The ledger gets a line on the first dispatch; until then the task
    count is the only sign it is running.
 
 Optional: `plugins.airi-scheduler.settings.directory` overrides
@@ -253,7 +270,6 @@ land?" without waiting for a tick.
 * Minute granularity; no seconds, no randomised `H`.
 * One run per occurrence per task. Catch-up runs the most recent missed occurrence once,
   never a backlog; no retry, no jitter.
-* No browser dashboard: `ledger.<host>.md` and `state.<host>.json` are the interface.
 * No per-task tool allowlist — a dispatched session has the workspace's normal tools.
 * No notification channel. A dispatched session cannot message an existing conversation
   without a fixed session id; if that becomes necessary, the next step is a router task

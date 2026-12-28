@@ -6,9 +6,31 @@
  *
  * Operation names are lowercase and dotted; the host validates them against
  * `^[a-z][a-z0-9.-]*$` before the plugin sees them.
+ *
+ * The host accepts only JSON values in a reply — a record property carrying
+ * `undefined` (an omitted `model`, a schedule's absent `at`, a ledger line with
+ * no session id) is rejected as a whole, with the client seeing only a
+ * transport-level error. So every successful reply is passed through
+ * `jsonValue` here, and the internals may keep their honest `undefined` fields.
  */
 
 import { AutomationsError } from "./automations.js";
+
+/** A deep JSON copy with `undefined` record properties omitted. */
+function jsonValue(value) {
+  if (value === null || typeof value === "string" || typeof value === "boolean") return value;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map((item) => jsonValue(item === undefined ? null : item));
+  if (typeof value === "object") {
+    const output = {};
+    for (const [key, item] of Object.entries(value)) {
+      if (item === undefined) continue;
+      output[key] = jsonValue(item);
+    }
+    return output;
+  }
+  return null;
+}
 
 const OPERATIONS = new Map([
   ["automations.list", (api) => api.list()],
@@ -28,7 +50,7 @@ export function createPeer(api) {
         return { ok: false, error: { code: "EINVAL", message: `unknown operation: ${String(context.operation)}` } };
       }
       try {
-        return { ok: true, data: await handler(api, context.input) };
+        return { ok: true, data: jsonValue(await handler(api, context.input)) };
       } catch (error) {
         const code = error instanceof AutomationsError || typeof error?.code === "string" ? error.code : "EIO";
         const message = error instanceof Error ? error.message : String(error);
